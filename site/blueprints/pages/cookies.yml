@@ -1,9 +1,0 @@
-title: Gestion des cookies
-icon: cog
-extends: pages/legal
-
-options:
-  changeSlug: false
-  changeTemplate: false
-  delete: false
-  duplicate: false

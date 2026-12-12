@@ -10,6 +10,18 @@ Rgive-campaign:
 
 ----
 
+Rgive-goal: 
+
+----
+
+Rgive-contributors: 
+
+----
+
+Rgive-deadline: 
+
+----
+
 Headline:
 
 C’est grâce à votre engagement qu’ensemble, 
@@ -25,7 +37,7 @@ Reasons:
     - file://hg7hoRdS9SLMf6Nx
   text: 'Depuis le début de l’histoire de l’humanité, nous n’avons jamais été autant exposés à des produits chimiques toxiques. Plus de 350’000 substances chimiques et leurs mélanges ont été enregistrés à la production et l’utilisation depuis les années 1950 [1].'
 - 
-  title: Un combat collectif
+  title: "Personne n'est épargné"
   image:
     - file://2Xd9dRAyLXbJiQ5d
   text: >
@@ -123,59 +135,41 @@ Faq:
   question: >
     Je souhaite donner en une fois, est-ce
     possible ?
-  answer: >
-    Lorem ipsum dolor sit amet, consectetur
-    adipiscing elit.
-- 
-  question: >
-    À quelle date serai-je prélevé·e de
-    mon don mensuel ?
-  answer: >
-    Lorem ipsum dolor sit amet, consectetur
-    adipiscing elit.
+  answer: |
+    Oui, il vous suffit de cliquer sur l'onglet "Ponctuel" dans le formulaire de dons.
 - 
   question: >
     Je souhaite défiscaliser mon don,
     est-ce possible ?
-  answer: >
-    Lorem ipsum dolor sit amet, consectetur
-    adipiscing elit.
-- 
-  question: >
-    Je souhaite arrêter mon don mensuel,
-    est-ce possible ?
-  answer: >
-    Lorem ipsum dolor sit amet, consectetur
-    adipiscing elit.
+  answer: |
+    Notre association pense remplir les conditions pour que les dons ouvrent droit à une réduction d’impôt. Nous avons demandé confirmation à l’administration fiscale et attendons sa réponse.
+    
+    En attendant, nous ne pouvons pas encore délivrer de reçus fiscaux. Si l’administration confirme notre éligibilité, nous vous en enverrons un. Dans le cas contraire, vos dons ne donneront pas droit à une réduction d’impôt et nous vous en informerons.
 - 
   question: >
     Je ne parviens pas à donner en ligne
     mais je souhaite soutenir, comment faire
     ?
   answer: >
-    Lorem ipsum dolor sit amet, consectetur
-    adipiscing elit.
+    Vous pouvez nous écrire à
+    contact@projetnk.org
 - 
   question: >
     Je n’ai pas les moyens de donner mais
     je souhaite soutenir, est-ce possible ?
   answer: >
-    Lorem ipsum dolor sit amet, consectetur
-    adipiscing elit.
-- 
-  question: >
-    Mon moyen de paiement n’est plus
-    actif, que faire ?
-  answer: >
-    Lorem ipsum dolor sit amet, consectetur
-    adipiscing elit.
+    Bien sûr ! Le soutien ne passe pas
+    forcément par un don. Vous pouvez aussi
+    partager la campagne autour de vous ça
+    nous aiderait beaucoup. Merci d’être
+    là !
 - 
   question: >
     J’ai encore des questions, qui
     contacter ?
-  answer: >
-    Lorem ipsum dolor sit amet, consectetur
-    adipiscing elit.
+  answer: |
+    Il vous suffit d'envoyer un mail ici : contact@projetnk.org
+    Nous répondrons le plus vite possible !
 
 ----
 

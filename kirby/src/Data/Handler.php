@@ -10,9 +10,6 @@ use Kirby\Filesystem\F;
  * which needs to be extended to
  * create valid data handlers
  *
- * @package   Kirby Data
- * @author    Bastian Allgeier <bastian@getkirby.com>
- * @link      https://getkirby.com
  * @copyright Bastian Allgeier
  * @license   https://opensource.org/licenses/MIT
  */
@@ -38,7 +35,9 @@ abstract class Handler
 		$contents = F::read($file);
 
 		if ($contents === false) {
-			throw new Exception('The file "' . $file . '" does not exist or cannot be read');
+			throw new Exception(
+				message: 'The file "' . $file . '" does not exist or cannot be read'
+			);
 		}
 
 		return static::decode($contents);

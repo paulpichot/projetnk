@@ -3,6 +3,7 @@
 namespace Kirby\Toolkit;
 
 use Closure;
+use Exception;
 use Kirby\Filesystem\F;
 use ReflectionFunction;
 
@@ -11,31 +12,44 @@ use ReflectionFunction;
  * magic dependency injection based on the
  * defined variable names.
  *
- * @package   Kirby Toolkit
- * @author    Bastian Allgeier <bastian@getkirby.com>
- * @link      https://getkirby.com
  * @copyright Bastian Allgeier
  * @license   https://opensource.org/licenses/MIT
+ *
+ * @template TReturn
  */
 class Controller
 {
-	public function __construct(protected Closure $function)
-	{
+	/**
+	 * Cached parameter list of the wrapped closure
+	 * @var list<\ReflectionParameter>|null
+	 */
+	protected array|null $params = null;
+
+	/**
+	 * @param Closure(mixed...):TReturn $function
+	 */
+	public function __construct(
+		protected Closure $function
+	) {
 	}
 
+	/**
+	 * @param array<string, mixed> $data
+	 * @return array<string, mixed>
+	 */
 	public function arguments(array $data = []): array
 	{
-		$info = new ReflectionFunction($this->function);
+		$this->params ??= (new ReflectionFunction($this->function))->getParameters();
+
 		$args = [];
 
-		foreach ($info->getParameters() as $param) {
+		foreach ($this->params as $param) {
 			$name = $param->getName();
 
 			if ($param->isVariadic() === true) {
 				// variadic ... argument collects all remaining values
 				$args += $data;
 			} elseif (isset($data[$name]) === true) {
-				// use provided argument value if available
 				$args[$name] = $data[$name];
 			} elseif ($param->isDefaultValueAvailable() === false) {
 				// use null for any other arguments that don't define
@@ -47,9 +61,12 @@ class Controller
 		return $args;
 	}
 
+	/**
+	 * @param array<string, mixed> $data
+	 * @return TReturn
+	 */
 	public function call($bind = null, $data = [])
 	{
-		// unwrap lazy values in arguments
 		$args = $this->arguments($data);
 		$args = LazyValue::unwrap($args);
 
@@ -60,10 +77,24 @@ class Controller
 		return $this->function->call($bind, ...$args);
 	}
 
-	public static function load(string $file): static|null
-	{
+	public static function load(
+		string $file,
+		string|null $in = null
+	): static|null {
 		if (is_file($file) === false) {
 			return null;
+		}
+
+		// restrict file paths to the provided root
+		// to prevent path traversal
+		if ($in !== null) {
+			try {
+				$file = F::realpath($file, $in);
+			} catch (Exception) {
+				// don't expose whether the file exists
+				// (which would have returned `null` above)
+				return null;
+			}
 		}
 
 		$function = F::load($file);

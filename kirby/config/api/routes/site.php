@@ -1,6 +1,5 @@
 <?php
 
-
 /**
  * Site Routes
  */
@@ -51,14 +50,14 @@ return [
 		'pattern' => 'site/blueprints',
 		'method'  => 'GET',
 		'action'  => function () {
-			return $this->site()->blueprints($this->requestQuery('section'));
+			return $this->site()->blueprints($this->requestQuery('field'));
 		}
 	],
 	[
 		'pattern' => 'site/find',
 		'method'  => 'POST',
 		'action'  => function () {
-			return $this->site()->find(false, ...$this->requestBody());
+			return $this->site()->find(false, ...$this->requestBody())->filter('isAccessible', true);
 		}
 	],
 	[
@@ -81,7 +80,12 @@ return [
 				return $pages->search($this->requestQuery('q'));
 			}
 
-			return $pages->query($this->requestBody());
+			return $pages->query(array_filter([
+				'limit'    => $this->requestBody('limit'),
+				'offset'   => $this->requestBody('offset'),
+				'paginate' => $this->requestBody('paginate'),
+				'search'   => $this->requestBody('search'),
+			], fn ($value) => $value !== null));
 		}
 	],
 	[
@@ -89,20 +93,6 @@ return [
 		'method'  => 'ALL',
 		'action'  => function (string $fieldName, string|null $path = null) {
 			return $this->fieldApi($this->site(), $fieldName, $path);
-		}
-	],
-	[
-		'pattern' => 'site/sections/(:any)',
-		'method'  => 'GET',
-		'action'  => function (string $sectionName) {
-			return $this->site()->blueprint()->section($sectionName)?->toResponse();
-		}
-	],
-	[
-		'pattern' => 'site/sections/(:any)/(:all?)',
-		'method'  => 'ALL',
-		'action'  => function (string $sectionName, string|null $path = null) {
-			return $this->sectionApi($this->site(), $sectionName, $path);
 		}
 	],
 	// @codeCoverageIgnoreEnd

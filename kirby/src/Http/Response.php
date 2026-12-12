@@ -4,32 +4,30 @@ namespace Kirby\Http;
 
 use Closure;
 use Exception;
+use Kirby\Cms\App;
 use Kirby\Exception\LogicException;
 use Kirby\Filesystem\F;
+use Stringable;
 
 /**
  * Representation of an Http response,
  * to simplify sending correct headers
  * and Http status codes.
  *
- * @package   Kirby Http
- * @author    Bastian Allgeier <bastian@getkirby.com>
- * @link      https://getkirby.com
  * @copyright Bastian Allgeier
  * @license   https://opensource.org/licenses/MIT
  */
-class Response
+class Response implements Stringable
 {
-	/**
-	 * Store for all registered headers,
-	 * which will be sent with the response
-	 */
-	protected array $headers = [];
-
 	/**
 	 * The response body
 	 */
 	protected string $body;
+
+	/**
+	 * The content type charset
+	 */
+	protected string $charset = 'UTF-8';
 
 	/**
 	 * The HTTP response code
@@ -37,14 +35,15 @@ class Response
 	protected int $code;
 
 	/**
+	 * Store for all registered headers,
+	 * which will be sent with the response
+	 */
+	protected array $headers = [];
+
+	/**
 	 * The content type for the response
 	 */
 	protected string $type;
-
-	/**
-	 * The content type charset
-	 */
-	protected string $charset = 'UTF-8';
 
 	/**
 	 * Creates a new response object
@@ -74,7 +73,7 @@ class Response
 		$this->charset = $charset ?? 'UTF-8';
 
 		// automatic mime type detection
-		if (strpos($this->type, '/') === false) {
+		if (str_contains($this->type, '/') === false) {
 			$this->type = F::extensionToMime($this->type) ?? 'text/html';
 		}
 	}
@@ -126,7 +125,7 @@ class Response
 	 * Creates a response that triggers
 	 * a file download for the given file
 	 *
-	 * @param array $props Custom overrides for response props (e.g. headers)
+	 * @param $props Custom overrides for response props (e.g. headers)
 	 */
 	public static function download(
 		string $file,
@@ -134,7 +133,7 @@ class Response
 		array $props = []
 	): static {
 		if (file_exists($file) === false) {
-			throw new Exception('The file could not be found');
+			throw new Exception(message: 'The file could not be found');
 		}
 
 		$filename ??= basename($file);
@@ -160,58 +159,93 @@ class Response
 	}
 
 	/**
-	 * Creates a response for a file and
-	 * sends the file content to the browser
-	 *
-	 * @param array $props Custom overrides for response props (e.g. headers)
+	 * Ensures safe MIME type handling by forcing plain text
+	 * for files without recognizable MIME types to harden
+	 * against attacks from malicious file uploads
+	 * @since 5.3.0
+	 * @internal
 	 */
-	public static function file(string $file, array $props = []): static
+	public static function ensureSafeMimeType(array $props): array
 	{
-		$props = array_merge([
-			'body' => F::read($file),
-			'type' => F::extensionToMime(F::extension($file))
-		], $props);
-
-		// if we couldn't serve a correct MIME type, force
-		// the browser to display the file as plain text to
-		// harden against attacks from malicious file uploads
 		if ($props['type'] === null) {
-			if (isset($props['headers']) !== true) {
-				$props['headers'] = [];
-			}
-
 			$props['type'] = 'text/plain';
 			$props['headers']['X-Content-Type-Options'] = 'nosniff';
 		}
 
-		return new static($props);
+		return $props;
 	}
 
+	/**
+	 * Creates a response for a file and
+	 * sends the file content to the browser
+	 *
+	 * @param $props Custom overrides for response props (e.g. headers)
+	 */
+	public static function file(string $file, array $props = []): static
+	{
+		$request = App::instance(lazy: true)?->request();
+
+		// handle byte-range requests (e.g., for video streaming in Safari)
+		if ($range = $request?->header('Range')) {
+			return Range::response($file, $range, $props);
+		}
+
+		// always indicate that byte-range requests are supported
+		$props['headers'] = [
+			'Accept-Ranges' => 'bytes',
+			...$props['headers'] ?? []
+		];
+
+		$props = static::ensureSafeMimeType([
+			'body' => F::read($file),
+			'type' => F::extensionToMime(F::extension($file)),
+			...$props
+		]);
+
+		return new static($props);
+	}
 
 	/**
 	 * Redirects to the given Urls
 	 * Urls can be relative or absolute.
 	 * @since 3.7.0
 	 *
+	 * @param $inherit Keep the query and params of the current request (since 5.7.0)
 	 * @codeCoverageIgnore
 	 */
-	public static function go(string $url = '/', int $code = 302): never
-	{
-		die(static::redirect($url, $code));
+	public static function go(
+		string $url = '/',
+		int $code = 302,
+		bool $inherit = false
+	): never {
+		exit(static::redirect($url, $code, $inherit));
 	}
 
 	/**
-	 * Ensures that the callback does not produce the first body output
+	 * Ensures that the callback does not produce any body output
 	 * (used to show when loading a file creates side effects)
 	 */
 	public static function guardAgainstOutput(Closure $callback, ...$args): mixed
 	{
 		$before = headers_sent();
+		$level  = ob_get_level();
+		$length = ob_get_length();
 		$result = $callback(...$args);
 		$after  = headers_sent($file, $line);
 
 		if ($before === false && $after === true) {
-			throw new LogicException("Disallowed output from file $file:$line, possible accidental whitespace?");
+			throw new LogicException(
+				message: 'Disallowed output from file ' . $file . ':' . $line . ', possible accidental whitespace?'
+			);
+		}
+
+		// output that is held back in an output buffer
+		// (e.g. with the `output_buffering` PHP setting)
+		// doesn't send the headers, so check if the buffer grew
+		if (ob_get_level() === $level && ob_get_length() > $length) {
+			throw new LogicException(
+				message: 'Disallowed output, possible accidental whitespace?'
+			);
 		}
 
 		return $result;
@@ -219,8 +253,6 @@ class Response
 
 	/**
 	 * Getter for single headers
-	 *
-	 * @param string $key Name of the header
 	 */
 	public function header(string $key): string|null
 	{
@@ -242,11 +274,17 @@ class Response
 	public static function json(
 		string|array $body = '',
 		int|null $code = null,
-		bool|null $pretty = null,
+		bool $pretty = false,
 		array $headers = []
 	): static {
 		if (is_array($body) === true) {
-			$body = json_encode($body, $pretty === true ? JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES : 0);
+			$flags = JSON_THROW_ON_ERROR;
+
+			if ($pretty === true) {
+				$flags |= JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES;
+			}
+
+			$body = json_encode($body, $flags);
 		}
 
 		return new static([
@@ -261,13 +299,42 @@ class Response
 	 * Creates a redirect response,
 	 * which will send the visitor to the
 	 * given location.
+	 *
+	 * @param $inherit Keep the query and params of the current request (since 5.7.0)
 	 */
-	public static function redirect(string $location = '/', int $code = 302): static
-	{
+	public static function redirect(
+		string $location = '/',
+		int $code = 302,
+		bool $inherit = false
+	): static {
+		if ($inherit === true) {
+			$location = (new Uri($location))->inherit(Uri::current())->toString();
+		}
+
 		return new static([
 			'code' => $code,
 			'headers' => [
 				'Location' => Url::unIdn($location)
+			]
+		]);
+	}
+
+	/**
+	 * Creates a refresh response, which will
+	 * send the visitor to the given location
+	 * after the specified number of seconds.
+	 *
+	 * @since 5.0.3
+	 */
+	public static function refresh(
+		string $location = '/',
+		int $code = 302,
+		int $refresh = 0
+	): static {
+		return new static([
+			'code'    => $code,
+			'headers' => [
+				'Refresh' => $refresh . '; url=' . Url::unIdn($location)
 			]
 		]);
 	}
@@ -294,9 +361,24 @@ class Response
 	}
 
 	/**
+	 * Sets the provided headers in case they are not already set
+	 * @internal
+	 * @return $this
+	 */
+	public function setHeaderFallbacks(array $headers): static
+	{
+		// the case-insensitive nature of headers will be
+		// handled by PHP's `header()` functions
+		$this->headers = [...$headers, ...$this->headers];
+		return $this;
+	}
+
+	/**
 	 * Converts all relevant response attributes
 	 * to an associative array for debugging,
 	 * testing or whatever.
+	 *
+	 * @return array{type: string, charset: string, code: int, headers: array, body: string}
 	 */
 	public function toArray(): array
 	{

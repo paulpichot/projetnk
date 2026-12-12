@@ -8,16 +8,11 @@ use DOMXPath;
 use Kirby\Toolkit\Str;
 
 /**
- * Represents a block level element
- * in an HTML document
+ * Represents a block level element in an HTML document
  *
- * @since 3.5.0
- *
- * @package   Kirby Parsley
- * @author    Bastian Allgeier <bastian@getkirby.com>,
- * @link      https://getkirby.com
  * @copyright Bastian Allgeier
  * @license   https://getkirby.com/license
+ * @since     3.5.0
  */
 class Element
 {
@@ -28,15 +23,15 @@ class Element
 	}
 
 	/**
-	 * The returns the attribute value or
-	 * the given fallback if the attribute does not exist
+	 * Returns the attribute value or the given
+	 * fallback if the attribute does not exist
 	 */
 	public function attr(
 		string $attr,
 		string|null $fallback = null
 	): string|null {
 		if ($this->node->hasAttribute($attr) === true) {
-			return $this->node->getAttribute($attr) ?? $fallback;
+			return $this->node->getAttribute($attr);
 		}
 
 		return $fallback;
@@ -52,6 +47,8 @@ class Element
 
 	/**
 	 * Returns an array with all class names
+	 *
+	 * @return list<string>
 	 */
 	public function classList(): array
 	{
@@ -77,15 +74,15 @@ class Element
 	/**
 	 * Returns an array with all nested elements
 	 * that could be found for the given query
+	 *
+	 * @return list<static>
 	 */
 	public function filter(string $query): array
 	{
 		$result = [];
 
-		if ($queryResult = $this->query($query)) {
-			foreach ($queryResult as $node) {
-				$result[] = new static($node);
-			}
+		foreach ($this->query($query) ?? [] as $node) {
+			$result[] = new static($node);
 		}
 
 		return $result;
@@ -97,7 +94,7 @@ class Element
 	 */
 	public function find(string $query): static|null
 	{
-		if ($result = $this->query($query)[0]) {
+		if ($result = $this->query($query)?->item(0)) {
 			return new static($result);
 		}
 
@@ -107,7 +104,7 @@ class Element
 	/**
 	 * Returns the inner HTML of the element
 	 *
-	 * @param array|null $marks List of allowed marks
+	 * @param $marks List of allowed marks
 	 */
 	public function innerHtml(array|null $marks = null): string
 	{
@@ -138,7 +135,7 @@ class Element
 	public function query(string $query): DOMNodeList|null
 	{
 		$path = new DOMXPath($this->node->ownerDocument);
-		return $path->query($query, $this->node);
+		return $path->query($query, $this->node) ?: null;
 	}
 
 	/**

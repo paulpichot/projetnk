@@ -1,27 +1,43 @@
 <?php
 
-use Kirby\Cms\App;
-use Kirby\Cms\Find;
+use Kirby\Panel\Controller\View\PageFileViewController;
+use Kirby\Panel\Controller\View\PageViewController;
+use Kirby\Panel\Controller\View\PreviewViewController;
+use Kirby\Panel\Controller\View\RemotePreviewViewController;
+use Kirby\Panel\Controller\View\SiteFileViewController;
+use Kirby\Panel\Controller\View\SiteViewController;
 
 return [
 	'page' => [
 		'pattern' => 'pages/(:any)',
-		'action'  => fn (string $path) => Find::page($path)->panel()->view()
+		'action'  => PageViewController::class
 	],
 	'page.file' => [
-		'pattern' => 'pages/(:any)/files/(:any)',
-		'action'  => function (string $id, string $filename) {
-			return Find::file('pages/' . $id, $filename)->panel()->view();
-		}
+		'pattern' => '(pages/.*?)/files/(:any)',
+		'action'  => PageFileViewController::class
+	],
+	'page.preview' => [
+		'pattern' => '(pages/.*?)/preview/(changes|latest|compare|form)',
+		'action'  => PreviewViewController::class
+	],
+	'page.preview.remote' => [
+		'pattern' => '(pages/.*?)/preview/(form)/remote',
+		'action'  => RemotePreviewViewController::class
 	],
 	'site' => [
 		'pattern' => 'site',
-		'action'  => fn () => App::instance()->site()->panel()->view()
+		'action'  => SiteViewController::class
 	],
 	'site.file' => [
-		'pattern' => 'site/files/(:any)',
-		'action'  => function (string $filename) {
-			return Find::file('site', $filename)->panel()->view();
-		}
+		'pattern' => '(site)/files/(:any)',
+		'action'  => SiteFileViewController::class
+	],
+	'site.preview' => [
+		'pattern' => '(site)/preview/(changes|latest|compare|form)',
+		'action'  => PreviewViewController::class
+	],
+	'site.preview.remote' => [
+		'pattern' => '(site)/preview/(form)/remote',
+		'action'  => RemotePreviewViewController::class
 	],
 ];

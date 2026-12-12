@@ -12,10 +12,12 @@ return [
     'debug' => false,
     'home' => 'accueil',
     'date.handler' => 'intl',
+    // Lecture YAML de Kirby 5 : le contenu existant (champs structure) a été écrit par Spyc, que le lecteur Symfony
+    // de Kirby 6 lit différemment (retour à la ligne final conservé dans les liens et les textes)
+    'yaml.handler' => 'spyc',
     'thumbs' => [
         'quality' => 85,      // Sweet spot qualité/poids
         'format' => 'webp',   // WebP par défaut (-60% poids)
-        'autoOrient' => true,
         'interlace' => true,  // JPEG progressif (perception vitesse)
         'sharpen' => 10,      // Netteté légère pour compenser compression
         
@@ -98,12 +100,9 @@ return [
         'breaks' => true
     ],
     
-    // SEO (kirby-seo) : les pages « Bientôt » et de confirmation restent hors du sitemap ; langue des balises Open Graph
-    'tobimori.seo' => [
-        'lang' => 'fr_FR',
-        'sitemap' => [
-            'excludeTemplates' => ['error', 'soon', 'success', 'support-private', 'confirmation'],
-        ],
+    // SEO (plugin seo) : les pages « Bientôt » et de confirmation restent hors du sitemap
+    'projetnk.seo' => [
+        'excludeTemplates' => ['error', 'soon', 'success', 'support-private', 'confirmation'],
     ],
 
     'slugs' => [
@@ -112,10 +111,8 @@ return [
     ],
     
     'hooks' => [
-        // En-têtes de sécurité sur les pages (une route « .* » interceptait aussi robots.txt et sitemap.xml)
+        // En-têtes de sécurité : dans le .htaccess de production (_mise-en-prod/.htaccess)
         'page.render:before' => function (string $contentType, array $data, Kirby\Cms\Page $page) {
-            kirby()->response()->header('X-Content-Type-Options', 'nosniff');
-            kirby()->response()->header('X-Frame-Options', 'DENY');
             // Pages privées (copies de Nous soutenir) et confirmation newsletter : jamais indexées
             if (in_array($page->intendedTemplate()->name(), ['support-private', 'confirmation'])) {
                 kirby()->response()->header('X-Robots-Tag', 'noindex, nofollow');

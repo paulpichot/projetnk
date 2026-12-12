@@ -10,9 +10,6 @@ use Michelf\SmartyPantsTypographer;
  * of the parser with default options and
  * a simple way to set your own options.
  *
- * @package   Kirby Text
- * @author    Bastian Allgeier <bastian@getkirby.com>
- * @link      https://getkirby.com
  * @copyright Bastian Allgeier
  * @license   https://opensource.org/licenses/MIT
  */
@@ -21,6 +18,8 @@ class SmartyPants
 	/**
 	 * Array with all configured options
 	 * for the parser
+	 *
+	 * @var array<string, mixed>
 	 */
 	protected array $options = [];
 
@@ -30,52 +29,16 @@ class SmartyPants
 	protected SmartyPantsTypographer $parser;
 
 	/**
-	 * Returns default values for all
-	 * available parser options
-	 */
-	public function defaults(): array
-	{
-		return [
-			'attr'                       => 1,
-			'doublequote.open'           => '&#8220;',
-			'doublequote.close'          => '&#8221;',
-			'doublequote.low'            => '&#8222;',
-			'singlequote.open'           => '&#8216;',
-			'singlequote.close'          => '&#8217;',
-			'backtick.doublequote.open'  => '&#8220;',
-			'backtick.doublequote.close' => '&#8221;',
-			'backtick.singlequote.open'  => '&#8216;',
-			'backtick.singlequote.close' => '&#8217;',
-			'emdash'                     => '&#8212;',
-			'endash'                     => '&#8211;',
-			'ellipsis'                   => '&#8230;',
-			'space'                      => '(?: | |&nbsp;|&#0*160;|&#x0*[aA]0;)',
-			'space.emdash'               => ' ',
-			'space.endash'               => ' ',
-			'space.colon'                => '&#160;',
-			'space.semicolon'            => '&#160;',
-			'space.marks'                => '&#160;',
-			'space.frenchquote'          => '&#160;',
-			'space.thousand'             => '&#160;',
-			'space.unit'                 => '&#160;',
-			'guillemet.leftpointing'     => '&#171;',
-			'guillemet.rightpointing'    => '&#187;',
-			'geresh'                     => '&#1523;',
-			'gershayim'                  => '&#1524;',
-			'skip'                       => 'pre|code|kbd|script|style|math',
-		];
-	}
-
-	/**
 	 * Creates a new SmartyPants parser
 	 * with the given options
 	 */
 	public function __construct(array $options = [])
 	{
-		$this->options = array_merge($this->defaults(), $options);
+		$this->options = [...$this->defaults(), ...$options];
 		$this->parser  = new SmartyPantsTypographer($this->options['attr']);
 
 		// configuration
+		$this->parser->convert_quot               = $this->options['convert.quot'];
 		$this->parser->smart_doublequote_open     = $this->options['doublequote.open'];
 		$this->parser->smart_doublequote_close    = $this->options['doublequote.close'];
 		$this->parser->smart_singlequote_open     = $this->options['singlequote.open'];
@@ -105,15 +68,50 @@ class SmartyPants
 	}
 
 	/**
+	 * Returns default values for all
+	 * available parser options
+	 *
+	 * @return array<string, bool|int|string>
+	 */
+	public function defaults(): array
+	{
+		return [
+			'attr'                       => 1,
+			'convert.quot'               => true,
+			'doublequote.open'           => '“',
+			'doublequote.close'          => '”',
+			'doublequote.low'            => '„',
+			'singlequote.open'           => '‘',
+			'singlequote.close'          => '’',
+			'backtick.doublequote.open'  => '“',
+			'backtick.doublequote.close' => '”',
+			'backtick.singlequote.open'  => '‘',
+			'backtick.singlequote.close' => '’',
+			'emdash'                     => '—',
+			'endash'                     => '–',
+			'ellipsis'                   => '…',
+			'space'                      => '(?: | |&nbsp;|&#0*160;|&#x0*[aA]0;)',
+			'space.emdash'               => ' ',
+			'space.endash'               => ' ',
+			'space.colon'                => "\u{00A0}",
+			'space.semicolon'            => "\u{00A0}",
+			'space.marks'                => "\u{00A0}",
+			'space.frenchquote'          => "\u{00A0}",
+			'space.thousand'             => "\u{00A0}",
+			'space.unit'                 => "\u{00A0}",
+			'guillemet.leftpointing'     => '«',
+			'guillemet.rightpointing'    => '»',
+			'geresh'                     => '׳',
+			'gershayim'                  => '״',
+			'skip'                       => 'pre|code|kbd|script|style|math',
+		];
+	}
+
+	/**
 	 * Parses the given text
 	 */
 	public function parse(string|null $text = null): string
 	{
-		// prepare the text
-		$text ??= '';
-		$text   = str_replace('&quot;', '"', $text);
-
-		// parse the text
-		return $this->parser->transform($text);
+		return $this->parser->transform($text ?? '');
 	}
 }

@@ -6,50 +6,34 @@ use Kirby\Exception\InvalidArgumentException;
 
 /**
  * Sane handler for gzip-compressed SVGZ files
- * @since 3.5.4
  *
- * @package   Kirby Sane
- * @author    Lukas Bestle <lukas@getkirby.com>
- * @link      https://getkirby.com
  * @copyright Bastian Allgeier
  * @license   https://opensource.org/licenses/MIT
+ * @since     3.5.4
  */
 class Svgz extends Svg
 {
 	/**
 	 * Sanitizes the given string
 	 *
-	 * @param bool $isExternal Whether the string is from an external file
-	 *                         that may be accessed directly
+	 * @param $isExternal Whether the string is from an external file
+	 *                   that may be accessed directly
 	 *
-	 * @throws \Kirby\Exception\InvalidArgumentException If the file couldn't be parsed or recompressed
+	 * @throws InvalidArgumentException If the file couldn't be parsed or recompressed
 	 */
-	public static function sanitize(string $string, bool $isExternal = false): string
-	{
+	public static function sanitize(
+		string $string,
+		bool $isExternal = false
+	): string {
 		$string = static::uncompress($string);
 		$string = parent::sanitize($string, $isExternal);
 		$string = @gzencode($string);
 
 		if (is_string($string) !== true) {
-			throw new InvalidArgumentException('Could not recompress gzip data'); // @codeCoverageIgnore
+			throw new InvalidArgumentException(message: 'Could not recompress gzip data'); // @codeCoverageIgnore
 		}
 
 		return $string;
-	}
-
-	/**
-	 * Validates file contents
-	 *
-	 * @param bool $isExternal Whether the string is from an external file
-	 *                         that may be accessed directly
-	 *
-	 * @throws \Kirby\Exception\InvalidArgumentException If the file couldn't be parsed
-	 * @throws \Kirby\Exception\InvalidArgumentException If the file didn't pass validation
-	 */
-	public static function validate(string $string, bool $isExternal = false): void
-	{
-		$string = static::uncompress($string);
-		parent::validate($string, $isExternal);
 	}
 
 	/**
@@ -62,9 +46,28 @@ class Svgz extends Svg
 		$string = @gzdecode($string, 10000000);
 
 		if (is_string($string) !== true) {
-			throw new InvalidArgumentException('Could not uncompress gzip data');
+			throw new InvalidArgumentException(
+				message: 'Could not uncompress gzip data'
+			);
 		}
 
 		return $string;
+	}
+
+	/**
+	 * Validates file contents
+	 *
+	 * @param $isExternal Whether the string is from an external file
+	 *                   that may be accessed directly
+	 *
+	 * @throws InvalidArgumentException If the file couldn't be parsed
+	 * @throws InvalidArgumentException If the file didn't pass validation
+	 */
+	public static function validate(
+		string $string,
+		bool $isExternal = false
+	): void {
+		$string = static::uncompress($string);
+		parent::validate($string, $isExternal);
 	}
 }

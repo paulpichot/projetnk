@@ -2,251 +2,81 @@
 
 namespace Kirby\Form;
 
-use Closure;
-use Exception;
-use Kirby\Cms\App;
+use Kirby\Blueprint\Blueprint;
+use Kirby\Cms\HasStringTemplate;
+use Kirby\Cms\Language;
+use Kirby\Cms\ModelWithContent;
 use Kirby\Exception\InvalidArgumentException;
-use Kirby\Toolkit\A;
-use Kirby\Toolkit\Component;
-use Kirby\Toolkit\I18n;
-use Kirby\Toolkit\V;
+use Kirby\Form\Field\InfoField;
+use Kirby\Form\Field\ValueField;
+use Kirby\Reflection\Props;
+use ReflectionMethod;
+use Stringable;
+use Throwable;
+use TypeError;
 
 /**
- * Form Field object that takes a Vue component style
- * array of properties and methods and converts them
- * to a usable field option array for the API.
+ * Base class for any field type
  *
- * @package   Kirby Form
- * @author    Bastian Allgeier <bastian@getkirby.com>
- * @link      https://getkirby.com
  * @copyright Bastian Allgeier
- * @license   https://opensource.org/licenses/MIT
+ * @license   https://getkirby.com/license
+ * @since     6.0.0
  */
-class Field extends Component
+abstract class Field implements Stringable
 {
-	/**
-	 * An array of all found errors
-	 */
-	protected array|null $errors = null;
+	use HasStringTemplate;
+	use Mixin\Api;
+	use Mixin\DefaultValue;
+	use Mixin\Model;
+	use Mixin\Name;
+	use Mixin\Siblings;
+	use Mixin\Translatable;
+	use Mixin\Type;
+	use Mixin\When;
+	use Mixin\Width;
 
 	/**
-	 * Parent collection with all fields of the current form
-	 */
-	protected Fields|null $formFields;
-
-	/**
-	 * Registry for all component mixins
-	 */
-	public static array $mixins = [];
-
-	/**
-	 * Registry for all component types
+	 * Registry for all field types
 	 */
 	public static array $types = [];
 
 	/**
-	 * @throws \Kirby\Exception\InvalidArgumentException
+	 * Custom constructors need to pass
+	 * `...$args` on to `parent::__construct()`
 	 */
 	public function __construct(
-		string $type,
-		array $attrs = [],
-		Fields|null $formFields = null
+		ModelWithContent|null $model = null,
+		Fields|null $siblings = null,
+		mixed ...$args
 	) {
-		if (isset(static::$types[$type]) === false) {
-			throw new InvalidArgumentException([
-				'key'  => 'field.type.missing',
-				'data' => ['name' => $attrs['name'] ?? '-', 'type' => $type]
-			]);
-		}
+		$this->model    = $model;
+		$this->siblings = $siblings;
 
-		if (isset($attrs['model']) === false) {
-			throw new InvalidArgumentException('Field requires a model');
-		}
+		$this->register($this->config());
+		$this->register($args);
 
-		$this->formFields = $formFields;
-
-		// use the type as fallback for the name
-		$attrs['name'] ??= $type;
-		$attrs['type']   = $type;
-
-		parent::__construct($type, $attrs);
-	}
-
-	/**
-	 * Returns field api call
-	 */
-	public function api(): mixed
-	{
 		if (
-			isset($this->options['api']) === true &&
-			$this->options['api'] instanceof Closure
+			array_key_exists('value', $args) === true &&
+			$this->hasValue() === true
 		) {
-			return $this->options['api']->call($this);
+			$this->fill($args['value']);
 		}
+	}
 
-		return null;
+	public function __toString(): string
+	{
+		return $this->name();
 	}
 
 	/**
-	 * Returns field data
+	 * This method can be used in field plugins to read in
+	 * additional config options for the field from Kirby's config.
+	 *
+	 * @return array<string, mixed>
 	 */
-	public function data(bool $default = false): mixed
+	public function config(): array
 	{
-		$save = $this->options['save'] ?? true;
-
-		if ($default === true && $this->isEmpty($this->value)) {
-			$value = $this->default();
-		} else {
-			$value = $this->value;
-		}
-
-		if ($save === false) {
-			return null;
-		}
-
-		if ($save instanceof Closure) {
-			return $save->call($this, $value);
-		}
-
-		return $value;
-	}
-
-	/**
-	 * Default props and computed of the field
-	 */
-	public static function defaults(): array
-	{
-		return [
-			'props' => [
-				/**
-				 * Optional text that will be shown after the input
-				 */
-				'after' => function ($after = null) {
-					return I18n::translate($after, $after);
-				},
-				/**
-				 * Sets the focus on this field when the form loads. Only the first field with this label gets
-				 */
-				'autofocus' => function (bool|null $autofocus = null): bool {
-					return $autofocus ?? false;
-				},
-				/**
-				 * Optional text that will be shown before the input
-				 */
-				'before' => function ($before = null) {
-					return I18n::translate($before, $before);
-				},
-				/**
-				 * Default value for the field, which will be used when a page/file/user is created
-				 */
-				'default' => function ($default = null) {
-					return $default;
-				},
-				/**
-				 * If `true`, the field is no longer editable and will not be saved
-				 */
-				'disabled' => function (bool|null $disabled = null): bool {
-					return $disabled ?? false;
-				},
-				/**
-				 * Optional help text below the field
-				 */
-				'help' => function ($help = null) {
-					return I18n::translate($help, $help);
-				},
-				/**
-				 * Optional icon that will be shown at the end of the field
-				 */
-				'icon' => function (string|null $icon = null) {
-					return $icon;
-				},
-				/**
-				 * The field label can be set as string or associative array with translations
-				 */
-				'label' => function ($label = null) {
-					return I18n::translate($label, $label);
-				},
-				/**
-				 * Optional placeholder value that will be shown when the field is empty
-				 */
-				'placeholder' => function ($placeholder = null) {
-					return I18n::translate($placeholder, $placeholder);
-				},
-				/**
-				 * If `true`, the field has to be filled in correctly to be saved.
-				 */
-				'required' => function (bool|null $required = null): bool {
-					return $required ?? false;
-				},
-				/**
-				 * If `false`, the field will be disabled in non-default languages and cannot be translated. This is only relevant in multi-language setups.
-				 */
-				'translate' => function (bool $translate = true): bool {
-					return $translate;
-				},
-				/**
-				 * Conditions when the field will be shown (since 3.1.0)
-				 */
-				'when' => function ($when = null) {
-					return $when;
-				},
-				/**
-				 * The width of the field in the field grid. Available widths: `1/1`, `1/2`, `1/3`, `1/4`, `2/3`, `3/4`
-				 */
-				'width' => function (string $width = '1/1') {
-					return $width;
-				},
-				'value' => function ($value = null) {
-					return $value;
-				}
-			],
-			'computed' => [
-				'after' => function () {
-					/** @var \Kirby\Form\Field $this */
-					if ($this->after !== null) {
-						return $this->model()->toString($this->after);
-					}
-				},
-				'before' => function () {
-					/** @var \Kirby\Form\Field $this */
-					if ($this->before !== null) {
-						return $this->model()->toString($this->before);
-					}
-				},
-				'default' => function () {
-					/** @var \Kirby\Form\Field $this */
-					if ($this->default === null) {
-						return;
-					}
-
-					if (is_string($this->default) === false) {
-						return $this->default;
-					}
-
-					return $this->model()->toString($this->default);
-				},
-				'help' => function () {
-					/** @var \Kirby\Form\Field $this */
-					if ($this->help) {
-						$help = $this->model()->toSafeString($this->help);
-						$help = $this->kirby()->kirbytext($help);
-						return $help;
-					}
-				},
-				'label' => function () {
-					/** @var \Kirby\Form\Field $this */
-					if ($this->label !== null) {
-						return $this->model()->toString($this->label);
-					}
-				},
-				'placeholder' => function () {
-					/** @var \Kirby\Form\Field $this */
-					if ($this->placeholder !== null) {
-						return $this->model()->toString($this->placeholder);
-					}
-				}
-			]
-		];
+		return [];
 	}
 
 	/**
@@ -254,13 +84,6 @@ class Field extends Component
 	 */
 	public function dialogs(): array
 	{
-		if (
-			isset($this->options['dialogs']) === true &&
-			$this->options['dialogs'] instanceof Closure
-		) {
-			return $this->options['dialogs']->call($this);
-		}
-
 		return [];
 	}
 
@@ -269,242 +92,214 @@ class Field extends Component
 	 */
 	public function drawers(): array
 	{
-		if (
-			isset($this->options['drawers']) === true &&
-			$this->options['drawers'] instanceof Closure
-		) {
-			return $this->options['drawers']->call($this);
-		}
-
 		return [];
 	}
 
 	/**
-	 * Creates a new field instance
+	 * Creates an info field that shows an error message in place
+	 * of a field that could not be created or rendered
+	 * @since 6.0.0
 	 */
-	public static function factory(
-		string $type,
-		array $attrs = [],
-		Fields|null $formFields = null
-	): static|FieldClass {
-		$field = static::$types[$type] ?? null;
-
-		if (is_string($field) && class_exists($field) === true) {
-			$attrs['siblings'] = $formFields;
-			return new $field($attrs);
-		}
-
-		return new static($type, $attrs, $formFields);
+	public static function error(
+		string $name,
+		string $message,
+		ModelWithContent|null $model = null,
+		Fields|null $siblings = null
+	): InfoField {
+		return new InfoField(...[
+			...Blueprint::fieldError($name, $message),
+			'model'    => $model,
+			'siblings' => $siblings
+		]);
 	}
 
 	/**
-	 * Parent collection with all fields of the current form
-	 */
-	public function formFields(): Fields|null
-	{
-		return $this->formFields;
-	}
-
-	/**
-	 * Validates when run for the first time and returns any errors
+	 * Fields without a value never have errors.
+	 * `Kirby\Form\Mixin\Validation` overwrites this
+	 * for all fields that can actually be validated.
 	 */
 	public function errors(): array
 	{
-		if ($this->errors === null) {
-			$this->validate();
-		}
-
-		return $this->errors;
+		return [];
 	}
 
 	/**
-	 * Checks if the field is empty
+	 * Checks if the field has a value
+	 *
+	 * @psalm-assert-if-true ValueField $this
 	 */
-	public function isEmpty(mixed ...$args): bool
+	final public function hasValue(): bool
 	{
-		$value = match (count($args)) {
-			0       => $this->value(),
-			default => $args[0]
-		};
-
-		if ($empty = $this->options['isEmpty'] ?? null) {
-			return $empty->call($this, $value);
-		}
-
-		return in_array($value, [null, '', []], true);
+		return $this instanceof ValueField;
 	}
 
 	/**
-	 * Checks if the field is hidden
+	 * @see `self::name()`
+	 */
+	public function id(): string
+	{
+		return $this->name();
+	}
+
+	/**
+	 * Checks if the field is hidden in the Panel
 	 */
 	public function isHidden(): bool
 	{
-		return ($this->options['hidden'] ?? false) === true;
+		return false;
 	}
 
 	/**
-	 * Checks if the field is invalid
+	 * Fields without a value are never submitted.
+	 * `Kirby\Form\Field\ValueField` overwrites this for all
+	 * fields that can actually hold a value.
 	 */
-	public function isInvalid(): bool
+	public function isSubmittable(Language $language): bool
 	{
-		return empty($this->errors()) === false;
+		return false;
 	}
 
 	/**
-	 * Checks if the field is required
+	 * Returns the field's label, if it has one
 	 */
-	public function isRequired(): bool
+	public function label(): string|null
 	{
-		return $this->required ?? false;
+		return null;
 	}
 
 	/**
-	 * Checks if the field is valid
+	 * Returns the props for the Vue component,
+	 * incl. all exported `#[Prop]` properties
+	 *
+	 * @return array<string, mixed>
 	 */
-	public function isValid(): bool
+	public function props(): array
 	{
-		return empty($this->errors()) === true;
+		return [
+			...(new Props($this))->values(),
+			'hidden'   => $this->isHidden(),
+			'saveable' => $this->hasValue(),
+		];
 	}
 
 	/**
-	 * Returns the Kirby instance
+	 * Sets `#[Prop]` properties by their name or alias,
+	 * skipping `null` values to keep their defaults
+	 * @see Props::set()
+	 *
+	 * @throws InvalidArgumentException if a value has the wrong type
 	 */
-	public function kirby(): App
+	protected function register(array $args): void
 	{
-		return $this->model()->kirby();
-	}
+		$props = new Props($this);
 
-	/**
-	 * Returns the parent model
-	 */
-	public function model(): mixed
-	{
-		return $this->model;
-	}
+		foreach ($args as $key => $value) {
+			$name = $props->name($key);
 
-	/**
-	 * Checks if the field needs a value before being saved;
-	 * this is the case if all of the following requirements are met:
-	 * - The field is saveable
-	 * - The field is required
-	 * - The field is currently empty
-	 * - The field is not currently inactive because of a `when` rule
-	 */
-	protected function needsValue(): bool
-	{
-		// check simple conditions first
-		if (
-			$this->save() === false ||
-			$this->isRequired() === false ||
-			$this->isEmpty() === false
-		) {
-			return false;
-		}
+			if ($value === null || $name === null) {
+				continue;
+			}
 
-		// check the data of the relevant fields if there is a `when` option
-		if (
-			empty($this->when) === false &&
-			is_array($this->when) === true &&
-			$formFields = $this->formFields()
-		) {
-			foreach ($this->when as $field => $value) {
-				$field      = $formFields->get($field);
-				$inputValue = $field?->value() ?? '';
+			// the prop's own name wins over its aliases
+			// and an alias over the ones listed after it
+			foreach ($props->names($name) as $other) {
+				if ($other === $key) {
+					break;
+				}
 
-				// if the input data doesn't match the requested `when` value,
-				// that means that this field is not required and can be saved
-				// (*all* `when` conditions must be met for this field to be required)
-				if ($inputValue !== $value) {
-					return false;
+				if (($args[$other] ?? null) !== null) {
+					continue 2;
 				}
 			}
-		}
 
-		// either there was no `when` condition or all conditions matched
-		return true;
+			try {
+				$props->set($name, $value);
+			} catch (TypeError $e) {
+				throw new InvalidArgumentException(
+					key: 'field.prop.invalid',
+					data: [
+						'name' => $args['name'] ?? $this->name ?? '-',
+						'prop' => $key,
+						'type' => $props->type($name)
+					],
+					previous: $e
+				);
+			}
+		}
 	}
 
 	/**
-	 * Checks if the field is saveable
+	 * Resolves a field type to its class name
+	 * @since 6.0.0
+	 *
+	 * @return class-string<Field>
+	 * @throws InvalidArgumentException if the type is unknown, not a field class or its constructor does not accept all props
 	 */
-	public function save(): bool
-	{
-		return ($this->options['save'] ?? true) !== false;
+	public static function resolve(
+		string $type,
+		string|null $name = null
+	): string {
+		$class = static::$types[$type] ?? null;
+
+		if ($class === null) {
+			throw new InvalidArgumentException(
+				key: 'field.type.missing',
+				data: [
+					'name' => $name ?? '-',
+					'type' => $type
+				]
+			);
+		}
+
+		if (is_string($class) === false) {
+			throw new InvalidArgumentException(
+				message: 'The field type "' . $type . '" is registered as ' .
+				get_debug_type($class) . '. Array-based field definitions ' .
+				'have been removed in Kirby 6. Please register the name of ' .
+				'a class that extends ' . self::class . ' instead.'
+			);
+		}
+
+		if (is_subclass_of($class, self::class) === false) {
+			throw new InvalidArgumentException(
+				message: 'The field type "' . $type . '" is registered as "' .
+				$class . '", which does not extend ' . self::class
+			);
+		}
+
+		// all props from the blueprint are passed to the constructor
+		if ((new ReflectionMethod($class, '__construct'))->isVariadic() === false) {
+			throw new InvalidArgumentException(
+				message: 'The constructor of "' . $class . '" must accept ' .
+				'all other props as `mixed ...$args` and pass them on ' .
+				'to `parent::__construct()`'
+			);
+		}
+
+		return $class;
 	}
 
 	/**
 	 * Converts the field to a plain array
+	 *
+	 * @return array<string, mixed>
 	 */
 	public function toArray(): array
 	{
-		$array = parent::toArray();
-
-		unset($array['model']);
-
-		$array['hidden']    = $this->isHidden();
-		$array['saveable']  = $this->save();
-		$array['signature'] = md5(json_encode($array));
-
-		ksort($array);
-
-		return array_filter(
-			$array,
-			fn ($item) => $item !== null && is_object($item) === false
-		);
-	}
-
-	/**
-	 * Runs the validations defined for the field
-	 */
-	protected function validate(): void
-	{
-		$validations  = $this->options['validations'] ?? [];
-		$this->errors = [];
-
-		// validate required values
-		if ($this->needsValue() === true) {
-			$this->errors['required'] = I18n::translate('error.validation.required');
+		// a field that fails to resolve its props must not take
+		// down the entire view. It is replaced by an error field.
+		try {
+			$props = $this->props();
+		} catch (Throwable $e) {
+			$props = static::error(
+				name:    $this->name(),
+				message: $e->getMessage(),
+				model:   $this->model()
+			)->props();
 		}
 
-		foreach ($validations as $key => $validation) {
-			if (is_int($key) === true) {
-				// predefined validation
-				try {
-					Validations::$validation($this, $this->value());
-				} catch (Exception $e) {
-					$this->errors[$validation] = $e->getMessage();
-				}
-				continue;
-			}
+		ksort($props);
 
-			if ($validation instanceof Closure) {
-				try {
-					$validation->call($this, $this->value());
-				} catch (Exception $e) {
-					$this->errors[$key] = $e->getMessage();
-				}
-			}
-		}
-
-		if (
-			empty($this->validate) === false &&
-			($this->isEmpty() === false || $this->isRequired() === true)
-		) {
-			$rules  = A::wrap($this->validate);
-			$errors = V::errors($this->value(), $rules);
-
-			if (empty($errors) === false) {
-				$this->errors = array_merge($this->errors, $errors);
-			}
-		}
-	}
-
-	/**
-	 * Returns the value of the field if saveable
-	 * otherwise it returns null
-	 */
-	public function value(): mixed
-	{
-		return $this->save() ? $this->value : null;
+		return array_filter($props, fn ($item) => $item !== null);
 	}
 }

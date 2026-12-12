@@ -2,31 +2,31 @@
 
 namespace Kirby\Cms;
 
-use Kirby\Toolkit\A;
-
 /**
- * ModelPermissions
+ * Boolean facade for the permission and ability guards
+ * of a model. All rules live in `\Kirby\Guards\ModelPermissions`
+ * and `\Kirby\Guards\ModelAbilities`, this class only turns
+ * their exceptions into booleans for the Panel and the API.
  *
- * @package   Kirby Cms
- * @author    Bastian Allgeier <bastian@getkirby.com>
- * @link      https://getkirby.com
  * @copyright Bastian Allgeier
  * @license   https://getkirby.com/license
+ *
+ * @template TModel of ModelWithContent|Language
+ * @deprecated 6.0.0 Use `$model->guards()` instead
  */
 abstract class ModelPermissions
 {
-	protected string $category;
-	protected ModelWithContent $model;
-	protected array $options;
-	protected Permissions $permissions;
-	protected User $user;
+	/**
+	 * @var TModel
+	 */
+	protected ModelWithContent|Language $model;
 
-	public function __construct(ModelWithContent $model)
+	/**
+	 * @param TModel $model
+	 */
+	public function __construct(ModelWithContent|Language $model)
 	{
-		$this->model       = $model;
-		$this->options     = $model->blueprint()->options();
-		$this->user        = $model->kirby()->user() ?? User::nobody();
-		$this->permissions = $this->user->role()->permissions();
+		$this->model = $model;
 	}
 
 	public function __call(string $method, array $arguments = []): bool
@@ -47,70 +47,22 @@ abstract class ModelPermissions
 	 * Returns whether the current user is allowed to do
 	 * a certain action on the model
 	 *
-	 * @param bool $default Will be returned if $action does not exist
+	 * @param $default Will be returned if $action does not exist
+	 * @deprecated 6.0.0 Use `$model->guards()->isAvailable()` instead
 	 */
 	public function can(
 		string $action,
 		bool $default = false
 	): bool {
-		$user = $this->user->id();
-		$role = $this->user->role()->id();
-
-		// users with the `nobody` role can do nothing
-		// that needs a permission check
-		if ($role === 'nobody') {
-			return false;
-		}
-
-		// check for a custom `can` method
-		// which would take priority over any other
-		// role-based permission rules
-		if (
-			method_exists($this, 'can' . $action) === true &&
-			$this->{'can' . $action}() === false
-		) {
-			return false;
-		}
-
-		// the almighty `kirby` user can do anything
-		if ($user === 'kirby' && $role === 'admin') {
-			return true;
-		}
-
-		// evaluate the blueprint options block
-		if (isset($this->options[$action]) === true) {
-			$options = $this->options[$action];
-
-			if ($options === false) {
-				return false;
-			}
-
-			if ($options === true) {
-				return true;
-			}
-
-			if (
-				is_array($options) === true &&
-				A::isAssociative($options) === true
-			) {
-				if (isset($options[$role]) === true) {
-					return $options[$role];
-				}
-
-				if (isset($options['*']) === true) {
-					return $options['*'];
-				}
-			}
-		}
-
-		return $this->permissions->for($this->category, $action, $default);
+		return $this->model->guards()->isAvailable($action, $default);
 	}
 
 	/**
 	 * Returns whether the current user is not allowed to do
 	 * a certain action on the model
 	 *
-	 * @param bool $default Will be returned if $action does not exist
+	 * @param $default Will be returned if $action does not exist
+	 * @deprecated 6.0.0 Use `$model->guards()->isAvailable()` instead
 	 */
 	public function cannot(
 		string $action,
@@ -119,14 +71,18 @@ abstract class ModelPermissions
 		return $this->can($action, !$default) === false;
 	}
 
+	/**
+	 * Returns the permission category of the model
+	 *
+	 * @deprecated 6.0.0 Use `$model->guards()->permissions()->category()` instead
+	 */
+	public static function category(ModelWithContent|Language $model): string
+	{
+		return $model->guards()->permissions()->category();
+	}
+
 	public function toArray(): array
 	{
-		$array = [];
-
-		foreach ($this->options as $key => $value) {
-			$array[$key] = $this->can($key);
-		}
-
-		return $array;
+		return $this->model->guards()->availability();
 	}
 }

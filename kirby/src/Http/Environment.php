@@ -13,13 +13,10 @@ use Kirby\Toolkit\Str;
  * secure host and base URL detection, as
  * well as loading the dedicated
  * environment options.
- * @since 3.7.0
  *
- * @package   Kirby Http
- * @author    Bastian Allgeier <bastian@getkirby.com>
- * @link      https://getkirby.com
  * @copyright Bastian Allgeier
  * @license   https://opensource.org/licenses/MIT
+ * @since     3.7.0
  */
 class Environment
 {
@@ -50,6 +47,8 @@ class Environment
 
 	/**
 	 * Sanitized `$_SERVER` data
+	 *
+	 * @var array<string, mixed>
 	 */
 	protected array $info;
 
@@ -99,9 +98,7 @@ class Environment
 	protected string $scriptPath;
 
 	/**
-	 * Class constructor
-	 *
-	 * @param array|null $info Optional override for `$_SERVER`
+	 * @param $info Optional override for `$_SERVER`
 	 */
 	public function __construct(
 		array|null $options = null,
@@ -112,7 +109,7 @@ class Environment
 
 	/**
 	 * Returns the server's IP address
-	 * @see ::ip
+	 * @see self::ip()
 	 */
 	public function address(): string|null
 	{
@@ -150,19 +147,19 @@ class Environment
 	 * the stored information and re-detect the
 	 * environment if necessary.
 	 *
-	 * @param array|null $info Optional override for `$_SERVER`
+	 * @param $info Optional override for `$_SERVER`
 	 */
 	public function detect(
 		array|null $options = null,
 		array|null $info = null
 	): array {
-		$defaults = [
+		$options = [
 			'cli'     => null,
-			'allowed' => null
+			'allowed' => null,
+			...$options ?? []
 		];
 
-		$info  ??= $_SERVER;
-		$options = array_merge($defaults, $options ?? []);
+		$info ??= $_SERVER;
 
 		$this->info          = static::sanitize($info);
 		$this->cli           = $this->detectCli($options['cli']);
@@ -178,11 +175,11 @@ class Environment
 		if ($options['allowed'] === '*' || $options['allowed'] === ['*']) {
 			$this->detectAuto(true);
 
-			// fixed environments
+		// fixed environments
 		} elseif (empty($options['allowed']) === false) {
 			$this->detectAllowed($options['allowed']);
 
-			// secure auto-detection
+		// secure auto-detection
 		} else {
 			$this->detectAuto();
 		}
@@ -211,7 +208,9 @@ class Environment
 			$baseUrl = A::first($allowed);
 
 			if (is_string($baseUrl) === false) {
-				throw new InvalidArgumentException('Invalid allow list setup for base URLs');
+				throw new InvalidArgumentException(
+					message: 'Invalid allow list setup for base URLs'
+				);
 			}
 
 			$uri = new Uri($baseUrl, ['slash' => false]);
@@ -248,13 +247,15 @@ class Environment
 			}
 		}
 
-		throw new InvalidArgumentException('The environment is not allowed');
+		throw new InvalidArgumentException(
+			message: 'The environment is not allowed'
+		);
 	}
 
 	/**
 	 * Sets the host name, port and protocol without configuration
 	 *
-	 * @param bool $insecure Include the `Host`, `Forwarded` and `X-Forwarded-*` headers in the search
+	 * @param $insecure Include the `Host`, `Forwarded` and `X-Forwarded-*` headers in the search
 	 */
 	protected function detectAuto(bool $insecure = false): void
 	{
@@ -298,7 +299,7 @@ class Environment
 			'host'   => $this->host,
 			'path'   => $this->path,
 			'port'   => $this->port,
-			'scheme' => $this->https ? 'https' : 'http',
+			'scheme' => $this->https === true ? 'https' : 'http',
 		]);
 
 		$this->baseUrl = $this->baseUri->toString();
@@ -309,7 +310,7 @@ class Environment
 	/**
 	 * Detects if the request is served by the CLI
 	 *
-	 * @param bool|null $override Set to a boolean to override detection (for testing)
+	 * @param $override Set to a boolean to override detection (for testing)
 	 */
 	protected function detectCli(bool|null $override = null): bool
 	{
@@ -323,6 +324,7 @@ class Environment
 
 		// @codeCoverageIgnoreStart
 		$sapi = php_sapi_name();
+
 		if ($sapi === 'cli') {
 			return true;
 		}
@@ -330,7 +332,7 @@ class Environment
 		$term = getenv('TERM');
 
 		if (
-			substr($sapi, 0, 3) === 'cgi' &&
+			str_starts_with($sapi, 'cgi') === true &&
 			$term &&
 			$term !== 'unknown'
 		) {
@@ -344,6 +346,8 @@ class Environment
 	/**
 	 * Detects the host, protocol, port and client IP
 	 * from the `Forwarded` and `X-Forwarded-*` headers
+	 *
+	 * @return array{for: string|null, host: string|null, https: bool, port: int|null}
 	 */
 	protected function detectForwarded(): array
 	{
@@ -356,8 +360,9 @@ class Environment
 
 		// prefer the standardized `Forwarded` header if defined
 		if ($forwarded = $this->get('HTTP_FORWARDED')) {
-			// only use the first (outermost) proxy by using the first set of values
-			// before the first comma (but only a comma outside of quotes)
+			// only use the first (outermost) proxy by using
+			// the first set of values before the first comma
+			// (but only a comma outside of quotes)
 			if (Str::contains($forwarded, ',') === true) {
 				$forwarded = preg_split('/"[^"]*"(*SKIP)(*F)|,/', $forwarded)[0];
 			}
@@ -368,6 +373,7 @@ class Environment
 
 			// split key and value into an associative array
 			$fields = [];
+
 			foreach ($rawFields as $field) {
 				$key   = Str::lower(Str::before($field, '='));
 				$value = Str::after($field, '=');
@@ -395,7 +401,7 @@ class Environment
 				$data['port'] ??= 443;
 			}
 
-			$data['for'] = $parts['for'] ?? null;
+			$data['for'] = $fields['for'] ?? null;
 
 			return $data;
 		}
@@ -444,7 +450,7 @@ class Environment
 	 * Detects the port of the reverse proxy from the
 	 * `X-Forwarded-Host` or `X-Forwarded-Port` header
 	 *
-	 * @param bool $https Whether HTTPS was detected
+	 * @param $https Whether HTTPS was detected
 	 */
 	protected function detectForwardedPort(bool $https): int|null
 	{
@@ -471,7 +477,7 @@ class Environment
 	/**
 	 * Detects the host name from various headers
 	 *
-	 * @param bool $insecure Include the `Host` header in the search
+	 * @param $insecure Include the `Host` header in the search
 	 */
 	protected function detectHost(bool $insecure = false): string|null
 	{
@@ -529,7 +535,7 @@ class Environment
 
 		$protocols = ['https', 'https, http'];
 
-		return in_array(strtolower($protocol), $protocols) === true;
+		return in_array(strtolower($protocol), $protocols, true) === true;
 	}
 
 	/**
@@ -579,6 +585,8 @@ class Environment
 
 	/**
 	 * Splits a hostname:port string into its components
+	 *
+	 * @return array{host: string|null, port: int|null}
 	 */
 	protected function detectPortInHost(string|null $host = null): array
 	{
@@ -634,18 +642,18 @@ class Environment
 	/**
 	 * Gets a value from the server environment array
 	 *
-	 * <code>
-	 * $server->get('document_root');
+	 * ```php
 	 * // sample output: /var/www/kirby
+	 * $server->get('document_root');
 	 *
-	 * $server->get();
 	 * // returns the whole server array
-	 * </code>
+	 * $server->get();
+	 * ```
 	 *
-	 * @param string|false|null $key The key to look for. Pass `false` or `null`
-	 *                               to return the entire server array.
-	 * @param mixed $default Optional default value, which should be
-	 *                       returned if no element has been found
+	 * @param $key The key to look for. Pass `false` or `null`
+	 *            to return the entire server array.
+	 * @param $default Optional default value, which should be
+	 *                returned if no element has been found
 	 */
 	public function get(string|false|null $key = null, $default = null)
 	{
@@ -665,17 +673,17 @@ class Environment
 	 * of the current app instance; falls back to `$_SERVER` if
 	 * no app instance is running
 	 *
-	 * @param string|false|null $key The key to look for. Pass `false` or `null`
-	 *                               to return the entire server array.
-	 * @param mixed $default Optional default value, which should be
-	 *                       returned if no element has been found
+	 * @param $key The key to look for. Pass `false` or `null`
+	 *            to return the entire server array.
+	 * @param $default Optional default value, which should be
+	 *                returned if no element has been found
 	 */
 	public static function getGlobally(
 		string|false|null $key = null,
 		$default = null
 	) {
 		// first try the global `Environment` object if the CMS is running
-		if ($app = App::instance(null, true)) {
+		if ($app = App::instance(lazy: true)) {
 			return $app->environment()->get($key, $default);
 		}
 
@@ -708,6 +716,8 @@ class Environment
 
 	/**
 	 * Returns the sanitized `$_SERVER` array
+	 *
+	 * @return array<string, mixed>
 	 */
 	public function info(): array
 	{
@@ -760,7 +770,9 @@ class Environment
 		$ips = [
 			$this->get('REMOTE_ADDR'),
 			$this->get('HTTP_X_FORWARDED_FOR'),
-			$this->get('HTTP_CLIENT_IP')
+			$this->get('HTTP_CLIENT_IP'),
+			$this->get('HTTP_X_CLIENT_IP'),
+			$this->get('HTTP_X_REAL_IP'),
 		];
 
 		if ($this->get('HTTP_FORWARDED')) {
@@ -771,13 +783,13 @@ class Environment
 		$ips = array_unique(array_filter($ips));
 
 		// no known ip? Better not assume it's local
-		if (empty($ips) === true) {
+		if ($ips === []) {
 			return false;
 		}
 
 		// stop as soon as a non-local ip is found
 		foreach ($ips as $ip) {
-			if (in_array($ip, ['::1', '127.0.0.1']) === false) {
+			if (in_array($ip, ['::1', '127.0.0.1'], true) === false) {
 				return false;
 			}
 		}
@@ -789,7 +801,7 @@ class Environment
 	 * Loads and returns options from environment-specific
 	 * PHP files (by host name and server IP address or CLI)
 	 *
-	 * @param string $root Root directory to load configs from
+	 * @param $root Root directory to load configs from
 	 */
 	public function options(string $root): array
 	{
@@ -805,25 +817,34 @@ class Environment
 			$configCli = F::load(
 				file: $root . '/config.cli.php',
 				fallback: [],
-				allowOutput: false
+				allowOutput: false,
+				cache: true
 			);
 		}
 
 		// load the config for the host
-		if (empty($host) === false) {
+		if (
+			empty($host) === false &&
+			F::exists($path = $root . '/config.' . $host . '.php', $root) === true
+		) {
 			$configHost = F::load(
-				file: $root . '/config.' . $host . '.php',
+				file: $path,
 				fallback: [],
-				allowOutput: false
+				allowOutput: false,
+				cache: true
 			);
 		}
 
 		// load the config for the server IP
-		if (empty($addr) === false) {
+		if (
+			empty($addr) === false &&
+			F::exists($path = $root . '/config.' . $addr . '.php', $root) === true
+		) {
 			$configAddr = F::load(
-				file: $root . '/config.' . $addr . '.php',
+				file: $path,
 				fallback: [],
-				allowOutput: false
+				allowOutput: false,
+				cache: true
 			);
 		}
 
@@ -958,13 +979,11 @@ class Environment
 			return $scriptPath;
 		}
 
-		// replace Windows backslashes
+		// replace Windows backslashes before and after
+		// removing the script, as `dirname()` adds new ones
 		$scriptPath = str_replace('\\', '/', $scriptPath);
-		// remove the script
 		$scriptPath = dirname($scriptPath);
-		// replace those fucking backslashes again
 		$scriptPath = str_replace('\\', '/', $scriptPath);
-		// remove the leading and trailing slashes
 		$scriptPath = trim($scriptPath, '/');
 
 		// top-level scripts don't have a path
@@ -993,6 +1012,8 @@ class Environment
 
 	/**
 	 * Returns all environment data as array
+	 *
+	 * @return array<string, mixed>
 	 */
 	public function toArray(): array
 	{

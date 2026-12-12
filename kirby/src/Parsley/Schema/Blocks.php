@@ -4,20 +4,19 @@ namespace Kirby\Parsley\Schema;
 
 use DOMElement;
 use DOMText;
+use Kirby\Http\Url;
 use Kirby\Parsley\Element;
+use Kirby\Sane\Html;
+use Kirby\Toolkit\Dom;
 use Kirby\Toolkit\Str;
 
 /**
- * The plain schema definition converts
- * the entire document into simple text blocks
+ * The blocks schema definition converts
+ * the entire document into blocks for the blocks field
  *
- * @since 3.5.0
- *
- * @package   Kirby Parsley
- * @author    Bastian Allgeier <bastian@getkirby.com>,
- * @link      https://getkirby.com
  * @copyright Bastian Allgeier
  * @license   https://getkirby.com/license
+ * @since     3.5.0
  */
 class Blocks extends Plain
 {
@@ -36,7 +35,7 @@ class Blocks extends Plain
 				$child->tagName !== 'footer'
 			) {
 				$element = new Element($child);
-				$text[]  = $element->innerHTML($this->marks());
+				$text[]  = $element->innerHtml($this->marks());
 			}
 		}
 
@@ -44,7 +43,7 @@ class Blocks extends Plain
 		$text = implode('', array_filter($text));
 
 		// get the citation from the footer
-		$citation = $node->find('footer')?->innerHTML($this->marks());
+		$citation = $node->find('footer')?->innerHtml($this->marks());
 
 		return [
 			'content' => [
@@ -69,16 +68,14 @@ class Blocks extends Plain
 			if (Str::contains($html, '<p>') === false) {
 				$html = '<p>' . $html . '</p>';
 			}
-		} elseif (is_string($element) === true) {
+		} else {
 			$html = trim($element);
 
-			if (Str::length($html) === 0) {
+			if ($html === '') {
 				return null;
 			}
 
 			$html = '<p>' . $html . '</p>';
-		} else {
-			return null;
 		}
 
 		return [
@@ -96,7 +93,7 @@ class Blocks extends Plain
 	{
 		$content = [
 			'level' => strtolower($node->tagName()),
-			'text'  => $node->innerHTML()
+			'text'  => $node->innerHtml()
 		];
 
 		if ($id = $node->attr('id')) {
@@ -111,42 +108,34 @@ class Blocks extends Plain
 		];
 	}
 
-	public function iframe(Element $node): array
+	public function iframe(Element $node): array|null
 	{
-		$src        = $node->attr('src');
+		$src        = $node->attr('src') ?? '';
 		$figcaption = $node->find('ancestor::figure[1]//figcaption');
-		$caption    = $figcaption?->innerHTML($this->marks());
+		$caption    = $figcaption?->innerHtml($this->marks());
 
 		// avoid parsing the caption twice
 		$figcaption?->remove();
 
 		// reverse engineer video URLs
-		if (preg_match('!player.vimeo.com\/video\/([0-9]+)!i', $src, $array) === 1) {
-			$src = 'https://vimeo.com/' . $array[1];
-		} elseif (preg_match('!youtube.com\/embed\/([a-zA-Z0-9_-]+)!', $src, $array) === 1) {
-			$src = 'https://youtube.com/watch?v=' . $array[1];
-		} elseif (preg_match('!youtube-nocookie.com\/embed\/([a-zA-Z0-9_-]+)!', $src, $array) === 1) {
-			$src = 'https://youtube.com/watch?v=' . $array[1];
+		if (preg_match('!player.vimeo.com\/video\/([0-9]+)!i', $src, $matches) === 1) {
+			$url = 'https://vimeo.com/' . $matches[1];
+		} elseif (preg_match('!youtube.com\/embed\/([a-zA-Z0-9_-]+)!', $src, $matches) === 1) {
+			$url = 'https://youtube.com/watch?v=' . $matches[1];
+		} elseif (preg_match('!youtube-nocookie.com\/embed\/([a-zA-Z0-9_-]+)!', $src, $matches) === 1) {
+			$url = 'https://youtube.com/watch?v=' . $matches[1];
 		} else {
-			$src = false;
-		}
-
-		// correct video URL
-		if ($src) {
-			return [
-				'content' => [
-					'caption' => $caption,
-					'url'     => $src
-				],
-				'type' => 'video',
-			];
+			// only convert iframes with a known video URL; any other
+			// iframe is dropped as it can't be stored safely
+			return null;
 		}
 
 		return [
 			'content' => [
-				'text' => $node->outerHTML()
+				'caption' => $caption,
+				'url'     => $url
 			],
-			'type' => 'markdown',
+			'type' => 'video',
 		];
 	}
 
@@ -154,7 +143,11 @@ class Blocks extends Plain
 	{
 		$link       = $node->find('ancestor::a')?->attr('href');
 		$figcaption = $node->find('ancestor::figure[1]//figcaption');
-		$caption    = $figcaption?->innerHTML($this->marks());
+		$caption    = $figcaption?->innerHtml($this->marks());
+
+		if (Url::hasDangerousScheme($link) === true) {
+			$link = null;
+		}
 
 		// avoid parsing the caption twice
 		$figcaption?->remove();
@@ -179,33 +172,31 @@ class Blocks extends Plain
 		$html = [];
 
 		foreach ($node->filter('li') as $li) {
-			$innerHtml = '';
+			$inner = '';
 
 			foreach ($li->children() as $child) {
 				if ($child instanceof DOMText) {
-					$innerHtml .= $child->textContent;
+					$inner .= $child->textContent;
 				} elseif ($child instanceof DOMElement) {
-					$child = new Element($child);
-					$list  = ['ul', 'ol'];
-					$innerHtml .= match (in_array($child->tagName(), $list)) {
+					$child  = new Element($child);
+					$inner .= match (in_array($child->tagName(), ['ul', 'ol'], true)) {
 						true    => $this->list($child),
-						default => $child->innerHTML($this->marks())
+						default => $child->innerHtml($this->marks())
 					};
 				}
 			}
 
-			$html[] = '<li>' . trim($innerHtml) . '</li>';
+			$html[] = '<li>' . trim($inner) . '</li>';
 		}
 
-		$outerHtml  = '<' . $node->tagName() . '>';
-		$outerHtml .= implode($html);
-		$outerHtml .= '</' . $node->tagName() . '>';
-		return $outerHtml;
+		return '<' . $node->tagName() . '>' . implode($html) . '</' . $node->tagName() . '>';
 	}
 
 	/**
 	 * Returns a list of allowed inline marks
 	 * and their parsing rules
+	 *
+	 * @return list<array>
 	 */
 	public function marks(): array
 	{
@@ -264,6 +255,7 @@ class Blocks extends Plain
 	 * their parsing rules
 	 *
 	 * @codeCoverageIgnore
+	 * @return list<array>
 	 */
 	public function nodes(): array
 	{
@@ -341,7 +333,7 @@ class Blocks extends Plain
 	{
 		$language = 'text';
 
-		if ($code = $node->find('//code')) {
+		if ($code = $node->find('.//code')) {
 			foreach ($code->classList() as $className) {
 				if (preg_match('!language-(.*?)!', $className)) {
 					$language = str_replace('language-', '', $className);
@@ -359,11 +351,42 @@ class Blocks extends Plain
 		];
 	}
 
+	/**
+	 * Sanitizes raw HTML that is stored verbatim in a block
+	 * (e.g. the markdown block created from a table) with a
+	 * strict allowlist to prevent stored XSS
+	 */
+	public function sanitize(string $html): string
+	{
+		$dom = new Dom($html);
+
+		// reuse the options of the HTML sane handler
+		$dom->sanitize([
+			...Html::options(isExternal: false),
+			'allowedTags' => [
+				...Html::$allowedTags,
+				'caption'  => true,
+				'col'      => ['span'],
+				'colgroup' => ['span'],
+				'img'      => ['alt', 'height', 'src', 'width'],
+				'table'    => true,
+				'tbody'    => true,
+				'td'       => ['colspan', 'headers', 'rowspan'],
+				'tfoot'    => true,
+				'th'       => ['abbr', 'colspan', 'headers', 'rowspan', 'scope'],
+				'thead'    => true,
+				'tr'       => true,
+			],
+		]);
+
+		return $dom->toString();
+	}
+
 	public function table(Element $node): array
 	{
 		return [
 			'content' => [
-				'text' => $node->outerHTML(),
+				'text' => $this->sanitize($node->outerHtml()),
 			],
 			'type' => 'markdown',
 		];

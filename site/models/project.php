@@ -1,30 +1,31 @@
 <?php
 
 use Kirby\Cms\Page;
-use Kirby\Content\Field;
 
 /**
- * Projet : description et image de partage par défaut (kirby-seo), tirées du chapô et de l'image principale
+ * Projet : description et image de partage par défaut (plugin seo), tirées du chapô et de l'image principale
  * (ou du visuel de la carte) tant que les champs de l'onglet SEO sont vides ; un projet « à venir » n'a pas
  * encore de contenu et reste hors des moteurs de recherche et du sitemap
  */
 class ProjectPage extends Page
 {
-    public function metaDefaults(string|null $lang = null): array
+    public function metaDefaults(): array
     {
         $defaults = [
-            'metaDescription' => new Field($this, 'metaDescription', $this->lead()->or($this->headline())->excerpt(160)),
+            'metaDescription' => $this->lead()->or($this->headline())->excerpt(160),
+            'ogType' => 'article',
         ];
 
         if ($image = $this->cover()->toFile() ?? $this->thumbnail()->toFile()) {
-            $defaults['ogImage'] = new Field($this, 'ogImage', $image->filename());
+            $defaults['ogImage'] = $image->filename();
+        }
+
+        if ($this->published()->isNotEmpty()) {
+            $defaults['publishedTime'] = date('c', $this->published()->toDate());
         }
 
         if ($this->upcoming()->toBool()) {
-            // Balise robots fournie telle quelle (kirby-seo rc.1 ne la génère pas) ; robotsIndex vide = faux,
-            // ce qui retire la page du sitemap sans produire de balise parasite
-            $defaults['robots'] = ['name' => 'robots', 'content' => 'noindex'];
-            $defaults['robotsIndex'] = new Field($this, 'robotsIndex', '');
+            $defaults['robotsIndex'] = 'false';
         }
 
         return $defaults;

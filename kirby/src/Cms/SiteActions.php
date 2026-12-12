@@ -3,87 +3,92 @@
 namespace Kirby\Cms;
 
 use Closure;
+use Kirby\Toolkit\BlockCollectionAccess;
 
 /**
  * SiteActions
  *
- * @package   Kirby Cms
- * @author    Bastian Allgeier <bastian@getkirby.com>
- * @link      https://getkirby.com
  * @copyright Bastian Allgeier
  * @license   https://getkirby.com/license
+ *
+ * @mixin Site
  */
 trait SiteActions
 {
 	/**
+	 * Change the site title
+	 */
+	#[BlockCollectionAccess]
+	public function changeTitle(
+		string $title,
+		string|null $languageCode = null
+	): static {
+		$language = Language::ensure($languageCode ?? 'current');
+
+		$arguments = [
+			'site'         => $this,
+			'title'        => trim($title),
+			'languageCode' => $languageCode,
+			'language'     => $language
+		];
+
+		return $this->commit(
+			action:    'changeTitle',
+			arguments: $arguments,
+			callback:  function (
+				Site $site,
+				string $title,
+				string|null $languageCode,
+				Language $language
+			): Site {
+				// make sure to update the title in the changes version as well
+				// otherwise the new title would be lost as soon as the changes are saved
+				if ($site->version('changes')->exists($language) === true) {
+					$site->version('changes')->update(['title' => $title], $language);
+				}
+
+				return $site->save(['title' => $title], $language->code());
+			}
+		);
+	}
+
+	/**
 	 * Commits a site action, by following these steps
 	 *
-	 * 1. checks the action rules
-	 * 2. sends the before hook
-	 * 3. commits the store action
-	 * 4. sends the after hook
-	 * 5. returns the result
+	 * 1. checks the action guards
+	 * 2. applies the `before` hook
+	 * 3. checks the action guards again
+	 * 4. runs the action callback
+	 * 5. updates the app-wide model state
+	 * 6. applies the `after` hook, flushes the pages cache
+	 *    and returns the result of the hook
 	 */
 	protected function commit(
 		string $action,
 		array $arguments,
 		Closure $callback
 	): mixed {
-		$old            = $this->hardcopy();
-		$kirby          = $this->kirby();
-		$argumentValues = array_values($arguments);
-
-		$this->rules()->$action(...$argumentValues);
-		$kirby->trigger('site.' . $action . ':before', $arguments);
-
-		$result = $callback(...$argumentValues);
-
-		$kirby->trigger('site.' . $action . ':after', ['newSite' => $result, 'oldSite' => $old]);
-
-		$kirby->cache('pages')->flush();
-		return $result;
-	}
-
-	/**
-	 * Change the site title
-	 */
-	public function changeTitle(
-		string $title,
-		string|null $languageCode = null
-	): static {
-		// if the `$languageCode` argument is not set and is not the default language
-		// the `$languageCode` argument is sent as the current language
-		if (
-			$languageCode === null &&
-			$language = $this->kirby()->language()
-		) {
-			if ($language->isDefault() === false) {
-				$languageCode = $language->code();
-			}
-		}
-
-		$arguments = ['site' => $this, 'title' => trim($title), 'languageCode' => $languageCode];
-
-		return $this->commit(
-			'changeTitle',
-			$arguments,
-			fn ($site, $title, $languageCode) => $site->save(['title' => $title], $languageCode)
+		$commit = new ModelCommit(
+			model: $this,
+			action: $action
 		);
+
+		return $commit->call($arguments, $callback);
 	}
 
 	/**
 	 * Creates a main page
 	 */
+	#[BlockCollectionAccess]
 	public function createChild(array $props): Page
 	{
-		$props = array_merge($props, [
+		return Page::create([
+			...$props,
 			'url'    => null,
 			'num'    => null,
 			'parent' => null,
 			'site'   => $this,
 		]);
-
-		return Page::create($props);
 	}
 
 	/**
@@ -91,6 +96,7 @@ trait SiteActions
 	 *
 	 * @return $this
 	 */
+	#[BlockCollectionAccess]
 	public function purge(): static
 	{
 		parent::purge();

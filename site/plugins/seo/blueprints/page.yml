@@ -1,0 +1,96 @@
+label: Métadonnées et SEO
+icon: search
+
+fields:
+  metaHeadline:
+    label: Paramètres SEO
+    type: headline
+  metaTitle:
+    label: Titre (remplacement)
+    type: text
+    placeholder: '{{ page.title }}'
+  metaTemplate:
+    label: Modèle de titre
+    type: text
+    width: 2/3
+    help: '"&#123;&#123; title &#125;&#125;" sera remplacé par le titre de la page.'
+    placeholder: '{{ site.metaTemplate }}'
+  useTitleTemplate: &useTemplate
+    label: Utiliser le modèle de titre ?
+    type: toggle
+    width: 1/3
+    default: true
+    text:
+      - Non - seulement le titre
+      - Oui - avec le modèle
+  metaDescription:
+    label: Description de la page
+    type: textarea
+    help: Longueur recommandée de 150 caractères maximum.
+    placeholder: '{{ site.metaDescription }}'
+    buttons: false
+  ogHeadline:
+    label: Paramètres Open Graph
+    type: headline
+    help: Apparence de la page lorsqu’elle est partagée sur les réseaux sociaux.
+  ogTemplate:
+    label: Modèle de titre Open Graph
+    type: text
+    width: 2/3
+    placeholder: '{{ site.ogTemplate }}'
+  useOgTemplate:
+    <<: *useTemplate
+  ogDescription:
+    label: Description Open Graph
+    type: textarea
+    buttons: false
+    placeholder: '{{ site.ogDescription }}'
+  ogImage:
+    label: Image Open Graph
+    type: files
+    multiple: false
+    uploads: false
+    query: page.images
+    help: Taille recommandée de 1200x630 pixels.
+    empty: Aucune image Open Graph sélectionnée
+  twitterCardType:
+    label: Type de carte Twitter
+    type: select
+    width: 1/2
+    options:
+      summary: Résumé avec une image carrée
+      summary_large_image: Résumé avec une grande image
+  twitterAuthor:
+    label: Auteur @nom_utilisateur sur Twitter
+    type: text
+    width: 1/2
+    before: '@'
+  robotsHeadline:
+    label: Directives des robots
+    type: headline
+  robotsIndex: &robots
+    label: Indexation
+    help: Indique si les moteurs de recherche peuvent indexer cette page.
+    type: toggles
+    width: 1/2
+    default: default
+    options:
+      default: Par défaut
+      'true': Oui
+      'false': Non
+  robotsFollow:
+    <<: *robots
+    label: Suivre les liens
+    help: Indique si les moteurs de recherche peuvent suivre les liens de cette page.
+  robotsArchive:
+    <<: *robots
+    label: Archiver
+    help: Indique si les moteurs de recherche peuvent archiver cette page.
+  robotsImageindex:
+    <<: *robots
+    label: Indexation des images
+    help: Indique si les moteurs de recherche peuvent indexer les images de cette page.
+  robotsSnippet:
+    <<: *robots
+    label: Extraits
+    help: Indique si les moteurs de recherche peuvent afficher des extraits de texte de cette page.

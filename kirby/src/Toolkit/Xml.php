@@ -2,15 +2,11 @@
 
 namespace Kirby\Toolkit;
 
-use Kirby\Cms\Helpers;
 use SimpleXMLElement;
 
 /**
  * XML parser and creator class
  *
- * @package   Kirby Toolkit
- * @author    Bastian Allgeier <bastian@getkirby.com>
- * @link      https://getkirby.com
  * @copyright Bastian Allgeier
  * @license   https://opensource.org/licenses/MIT
  */
@@ -18,6 +14,8 @@ class Xml
 {
 	/**
 	 * HTML to XML conversion table for entities
+	 *
+	 * @var array<string, string>|null
 	 */
 	public static array|null $entities = [
 		'&nbsp;' => '&#160;', '&iexcl;' => '&#161;', '&cent;' => '&#162;', '&pound;' => '&#163;', '&curren;' => '&#164;', '&yen;' => '&#165;', '&brvbar;' => '&#166;', '&sect;' => '&#167;',
@@ -56,19 +54,16 @@ class Xml
 
 	/**
 	 * Closing string for void tags
-	 *
-	 * @var string
 	 */
-	public static $void = ' />';
+	public static string $void = ' />';
 
 	/**
 	 * Generates a single attribute or a list of attributes
 	 *
-	 * @param string|array $name String: A single attribute with that name will be generated.
-	 *                           Key-value array: A list of attributes will be generated. Don't pass a second argument in that case.
-	 * @param mixed $value If used with a `$name` string, pass the value of the attribute here.
-	 *                     If used with a `$name` array, this can be set to `false` to disable attribute sorting.
-	 * @return string|null The generated XML attributes string
+	 * @param $name String: A single attribute with that name will be generated.
+	 *             Key-value array: A list of attributes will be generated. Don't pass a second argument in that case.
+	 * @param $value If used with a `$name` string, pass the value of the attribute here.
+	 *              If used with a `$name` array, this can be set to `false` to disable attribute sorting.
 	 */
 	public static function attr(
 		string|array $name,
@@ -80,6 +75,7 @@ class Xml
 			}
 
 			$attributes = [];
+
 			foreach ($name as $key => $val) {
 				if (is_int($key) === true) {
 					$key = $val;
@@ -98,30 +94,22 @@ class Xml
 			return null;
 		}
 
-		// TODO: In 5.0, remove this block to render space as space
-		// @codeCoverageIgnoreStart
-		if ($value === ' ') {
-			Helpers::deprecated('Passing a single space as value to `Xml::attr()` has been deprecated. In a future version, passing a single space won\'t render an empty value anymore but a single space. To render an empty value, please pass an empty string.', 'xml-attr-single-space');
-
-			return $name . '=""';
-		}
-		// @codeCoverageIgnoreEnd
-
 		if ($value === true) {
 			return $name . '="' . $name . '"';
 		}
 
-		if (is_array($value) === true) {
-			if (isset($value['value'], $value['escape'])) {
-				$value = $value['escape'] === true ? static::encode($value['value']) : $value['value'];
-			} else {
-				$value = implode(' ', array_filter(
-					$value,
-					fn ($value) => !empty($value) || is_numeric($value)
-				));
-			}
-		} else {
+		if (is_array($value) === false) {
 			$value = static::encode($value);
+		} elseif (isset($value['value'], $value['escape']) === true) {
+			$value = match ($value['escape']) {
+				true    => static::encode($value['value']),
+				default => $value['value']
+			};
+		} else {
+			$value = implode(' ', array_filter(
+				$value,
+				fn ($value) => !empty($value) || is_numeric($value)
+			));
 		}
 
 		return $name . '="' . $value . '"';
@@ -135,12 +123,11 @@ class Xml
 	 * `@namespaces` (array with XML namespaces) and
 	 * `@value` (element content)
 	 *
-	 * @param array|string $props The source array or tag content (used internally)
-	 * @param string $name The name of the root element
-	 * @param bool $head Include the XML declaration head or not
-	 * @param string $indent Indentation string, defaults to two spaces
-	 * @param int $level The indentation level (used internally)
-	 * @return string The XML string
+	 * @param $props The source array or tag content (used internally)
+	 * @param $name Name of the root element
+	 * @param $head Whether to include the XML declaration head
+	 * @param $indent Indentation string
+	 * @param $level Indentation level (used internally)
 	 */
 	public static function create(
 		array|string $props,
@@ -152,45 +139,64 @@ class Xml
 		if (is_array($props) === true) {
 			if (A::isAssociative($props) === true) {
 				// a tag with attributes or named children
-
-				// extract metadata from special array keys
 				$name       = $props['@name'] ?? $name;
 				$attributes = $props['@attributes'] ?? [];
 				$value      = $props['@value'] ?? null;
-				if (isset($props['@namespaces'])) {
-					foreach ($props['@namespaces'] as $key => $namespace) {
-						$key = 'xmlns' . (($key) ? ':' . $key : '');
-						$attributes[$key] = $namespace;
-					}
+
+				foreach ($props['@namespaces'] ?? [] as $prefix => $namespace) {
+					$attributes['xmlns' . ($prefix ? ':' . $prefix : '')] = $namespace;
 				}
 
 				// continue with just the children
-				unset($props['@name'], $props['@attributes'], $props['@namespaces'], $props['@value']);
+				unset(
+					$props['@name'],
+					$props['@attributes'],
+					$props['@namespaces'],
+					$props['@value']
+				);
 
-				if (count($props) > 0) {
+				if ($props !== []) {
 					// there are children, use them instead of the value
 
 					$value = [];
-					foreach ($props as $childName => $childItem) {
-						// render the child, but don't include the indentation of the first line
-						$value[] = trim(static::create($childItem, $childName, false, $indent, $level + 1));
+					foreach ($props as $key => $child) {
+						// render the child, but don't include the
+						// indentation of the first line
+						$value[] = trim(static::create(
+							$child,
+							$key,
+							false,
+							$indent,
+							$level + 1
+						));
 					}
 				}
 
-				$result = static::tag($name, $value, $attributes, $indent, $level);
+				$result = static::tag(
+					$name,
+					$value,
+					$attributes,
+					$indent,
+					$level
+				);
 			} else {
 				// just children
 
 				$result = [];
-				foreach ($props as $childItem) {
-					$result[] = static::create($childItem, $name, false, $indent, $level);
+
+				foreach ($props as $child) {
+					$result[] = static::create(
+						$child,
+						$name,
+						false,
+						$indent,
+						$level
+					);
 				}
 
 				$result = implode(PHP_EOL, $result);
 			}
 		} else {
-			// scalar value
-
 			$result = static::tag($name, $props, [], $indent, $level);
 		}
 
@@ -204,7 +210,7 @@ class Xml
 	/**
 	 * Removes all HTML/XML tags and encoded chars from a string
 	 *
-	 * ```
+	 * ```php
 	 * echo Xml::decode('some &uuml;ber <em>crazy</em> stuff');
 	 * // output: some über crazy stuff
 	 * ```
@@ -226,7 +232,7 @@ class Xml
 	 * // output: some &#252;ber crazy stuff
 	 * ```
 	 *
-	 * @param bool $html True = Convert to HTML-safe first
+	 * @param $html Whether to convert to HTML-safe first
 	 */
 	public static function encode(
 		string|null $string,
@@ -240,42 +246,55 @@ class Xml
 			$string = Html::encode($string, false);
 		}
 
+		// cache the keys/values arrays;
+		// invalidates if $entities changes
+		static $cached = null;
+		static $html   = [];
+		static $xml    = [];
+
 		$entities = self::entities();
-		$html = array_keys($entities);
-		$xml  = array_values($entities);
+
+		if ($cached !== $entities) {
+			$html   = array_keys($entities);
+			$xml    = array_values($entities);
+			$cached = $entities;
+		}
 
 		return str_replace($html, $xml, $string);
 	}
 
 	/**
 	 * Returns the HTML-to-XML entity translation table
+	 *
+	 * @return array<string, string>
 	 */
 	public static function entities(): array
 	{
-		return self::$entities;
+		return self::$entities ?? [];
 	}
 
 	/**
 	 * Parses an XML string and returns an array
 	 *
-	 * @return array|null Parsed array or `null` on error
+	 * @return array<string, mixed>|null Parsed array or `null` on error
 	 */
 	public static function parse(string $xml): array|null
 	{
-		$xml = @simplexml_load_string($xml);
+		$element = @simplexml_load_string($xml);
 
-		if (is_object($xml) !== true) {
+		if ($element === false) {
 			return null;
 		}
 
-		return static::simplify($xml);
+		return static::simplify($element);
 	}
 
 	/**
 	 * Breaks a SimpleXMLElement down into a simpler tree
 	 * structure of arrays and strings
 	 *
-	 * @param bool $collectName Whether the element name should be collected (for the root element)
+	 * @param $collectName Whether the element name should be collected (for the root element)
+	 * @return ($collectName is true ? array<string, mixed> : array<string, mixed>|string)
 	 */
 	public static function simplify(
 		SimpleXMLElement $element,
@@ -284,12 +303,12 @@ class Xml
 		// get all XML namespaces of the whole document to iterate over later;
 		// we don't need the global namespace (empty string) in the list
 		$usedNamespaces = $element->getNamespaces(true);
-		if (isset($usedNamespaces[''])) {
-			unset($usedNamespaces['']);
-		}
+
+		unset($usedNamespaces['']);
 
 		// now collect element metadata of the parent
 		$array = [];
+
 		if ($collectName === true) {
 			$array['@name'] = $element->getName();
 		}
@@ -297,15 +316,18 @@ class Xml
 		// collect attributes with each defined document namespace;
 		// also check for attributes without any namespace
 		$attributeArray = [];
-		foreach (array_merge([0 => null], array_keys($usedNamespaces)) as $namespace) {
-			$prefix = ($namespace) ? $namespace . ':' : '';
+
+		foreach ([0 => null, ...array_keys($usedNamespaces)] as $namespace) {
+			$prefix     = $namespace ? $namespace . ':' : '';
 			$attributes = $element->attributes($namespace, true);
 
 			foreach ($attributes as $key => $value) {
 				$attributeArray[$prefix . $key] = (string)$value;
 			}
 		}
-		if (count($attributeArray) > 0) {
+
+		/** @psalm-suppress RedundantCondition */
+		if ($attributeArray !== []) {
 			$array['@attributes'] = $attributeArray;
 		}
 
@@ -317,8 +339,9 @@ class Xml
 		// check for children with each defined document namespace;
 		// also check for children without any namespace
 		$hasChildren = false;
-		foreach (array_merge([0 => null], array_keys($usedNamespaces)) as $namespace) {
-			$prefix = ($namespace) ? $namespace . ':' : '';
+
+		foreach ([0 => null, ...array_keys($usedNamespaces)] as $namespace) {
+			$prefix   = $namespace ? $namespace . ':' : '';
 			$children = $element->children($namespace, true);
 
 			if (count($children) > 0) {
@@ -339,7 +362,10 @@ class Xml
 			// of the respective type to a simple string;
 			// don't do anything with special `@` metadata keys
 			foreach ($array as $name => $item) {
-				if (substr($name, 0, 1) !== '@' && count($item) === 1) {
+				if (
+					str_starts_with($name, '@') === false &&
+					count($item) === 1
+				) {
 					$array[$name] = $item[0];
 				}
 			}
@@ -350,24 +376,23 @@ class Xml
 		// we didn't find any XML children above, only use the string value
 		$element = (string)$element;
 
-		if (count($array) === 0) {
+		if ($array === []) {
 			return $element;
 		}
 
 		$array['@value'] = $element;
+
 		return $array;
 	}
 
 	/**
 	 * Builds an XML tag
 	 *
-	 * @param string $name Tag name
-	 * @param array|string|null $content Scalar value or array with multiple lines of content or `null` to
-	 *                                   generate a self-closing tag; pass an empty string to generate empty content
-	 * @param array $attr An associative array with additional attributes for the tag
-	 * @param string|null $indent Indentation string, defaults to two spaces or `null` for output on one line
-	 * @param int $level Indentation level
-	 * @return string The generated XML
+	 * @param $content Scalar value or array with multiple lines of content or `null` to
+	 *                generate a self-closing tag; pass an empty string to generate empty content
+	 * @param $attr An associative array with additional attributes for the tag
+	 * @param $indent Indentation string or `null` for output on one line
+	 * @param $level Indentation level
 	 */
 	public static function tag(
 		string $name,
@@ -380,23 +405,29 @@ class Xml
 		$start      = '<' . $name . ($attr ? ' ' . $attr : '') . '>';
 		$startShort = '<' . $name . ($attr ? ' ' . $attr : '') . static::$void;
 		$end        = '</' . $name . '>';
-		$baseIndent = $indent ? str_repeat($indent, $level) : '';
+		$baseIndent = match ($indent) {
+			null    => '',
+			default => str_repeat($indent, $level)
+		};
 
-		if (is_array($content) === true) {
-			if (is_string($indent) === true) {
-				$xml = $baseIndent . $start . PHP_EOL;
-				foreach ($content as $line) {
-					$xml .= $baseIndent . $indent . $line . PHP_EOL;
-				}
-				$xml .= $baseIndent . $end;
-			} else {
-				$xml = $start . implode($content) . $end;
-			}
-		} elseif ($content === null) {
-			$xml = $baseIndent . $startShort;
-		} else {
-			$xml = $baseIndent . $start . static::value($content) . $end;
+		if (is_array($content) === false) {
+			return match ($content) {
+				null    => $baseIndent . $startShort,
+				default => $baseIndent . $start . static::value($content) . $end
+			};
 		}
+
+		if (is_string($indent) === false) {
+			return $start . implode($content) . $end;
+		}
+
+		$xml = $baseIndent . $start . PHP_EOL;
+
+		foreach ($content as $line) {
+			$xml .= $baseIndent . $indent . $line . PHP_EOL;
+		}
+
+		$xml .= $baseIndent . $end;
 
 		return $xml;
 	}
@@ -422,13 +453,20 @@ class Xml
 			return null;
 		}
 
-		if (Str::startsWith($value, '<![CDATA[') === true) {
+		// accept raw CDATA only if the entire string is made up of
+		// complete consecutive CDATA blocks without any content outside
+		if (
+			Str::startsWith($value, '<![CDATA[') === true &&
+			Str::endsWith($value, ']]>') === true &&
+			Str::matches($value, '/\]\]>(?!<!\[CDATA\[|$)/') === false
+		) {
 			return $value;
 		}
 
 		$encoded = htmlentities($value, ENT_NOQUOTES | ENT_XML1);
+
+		// no CDATA block needed
 		if ($encoded === $value) {
-			// no CDATA block needed
 			return $value;
 		}
 

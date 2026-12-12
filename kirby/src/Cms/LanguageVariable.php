@@ -10,9 +10,6 @@ use Kirby\Exception\InvalidArgumentException;
  * Those are stored in /site/languages/$code.php in the
  * translations array
  *
- * @package   Kirby Cms
- * @author    Bastian Allgeier <bastian@getkirby.com>
- * @link      https://getkirby.com
  * @copyright Bastian Allgeier
  * @license   https://getkirby.com/license
  */
@@ -31,36 +28,46 @@ class LanguageVariable
 	 * Creates a new language variable. This will
 	 * be added to the default language first and
 	 * can then be translated in other languages.
+	 *
+	 * @param string|array<array-key, string>|null $value
 	 */
 	public static function create(
 		string $key,
-		string|null $value = null
+		string|array|null $value = null
 	): static {
 		if (is_numeric($key) === true) {
-			throw new InvalidArgumentException('The variable key must not be numeric');
+			throw new InvalidArgumentException(
+				key: 'language.variable.numeric'
+			);
 		}
 
-		if (empty($key) === true) {
-			throw new InvalidArgumentException('The variable needs a valid key');
+		if ($key === '') {
+			throw new InvalidArgumentException(
+				key: 'language.variable.key'
+			);
 		}
 
 		$kirby        = App::instance();
 		$language     = $kirby->defaultLanguage();
 		$translations = $language->translations();
 
-		if ($kirby->translation()->get($key) !== null) {
-			if (isset($translations[$key]) === true) {
-				throw new DuplicateException('The variable already exists');
-			}
+		if (isset($translations[$key]) === true) {
+			throw new DuplicateException(
+				key: 'language.variable.duplicate',
+				data: ['key' => $key]
+			);
+		}
 
-			throw new DuplicateException('The variable is part of the core translation and cannot be overwritten');
+		if (isset($kirby->coreI18nStrings($language->code())[$key]) === true) {
+			throw new DuplicateException(
+				key: 'language.variable.core',
+				data: ['key' => $key]
+			);
 		}
 
 		$translations[$key] = $value ?? '';
 
-		$language->update(['translations' => $translations]);
-
-		return $language->variable($key);
+		return $language->update(['translations' => $translations])->variable($key);
 	}
 
 	/**
@@ -92,6 +99,15 @@ class LanguageVariable
 	}
 
 	/**
+	 * Checks if the value is an array
+	 * @since 5.0.0
+	 */
+	public function hasMultipleValues(): bool
+	{
+		return is_array($this->value()) === true;
+	}
+
+	/**
 	 * Returns the unique key for the variable
 	 */
 	public function key(): string
@@ -100,22 +116,35 @@ class LanguageVariable
 	}
 
 	/**
-	 * Sets a new value for the language variable
+	 * Returns the parent language
+	 * @since 5.1.0
 	 */
-	public function update(string|null $value = null): static
+	public function language(): Language
+	{
+		return $this->language;
+	}
+
+	/**
+	 * Sets a new value for the language variable
+	 *
+	 * @param string|array<array-key, string>|null $value
+	 */
+	public function update(string|array|null $value = null): static
 	{
 		$translations             = $this->language->translations();
 		$translations[$this->key] = $value ?? '';
 
-		$language = $this->language->update(['translations' => $translations]);
-
-		return $language->variable($this->key);
+		return $this->language
+			->update(['translations' => $translations])
+			->variable($this->key);
 	}
 
 	/**
 	 * Returns the value if the variable has been translated.
+	 *
+	 * @return string|array<array-key, string>|null
 	 */
-	public function value(): string|null
+	public function value(): string|array|null
 	{
 		return $this->language->translations()[$this->key] ?? null;
 	}

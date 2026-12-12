@@ -7,19 +7,16 @@ use DOMDocumentType;
 use DOMElement;
 use DOMXPath;
 use Kirby\Exception\InvalidArgumentException;
+use Kirby\Http\Url;
 use Kirby\Toolkit\Dom;
 use Kirby\Toolkit\Str;
 
 /**
  * Sane handler for SVG files
- * @since 3.5.4
  *
- * @package   Kirby Sane
- * @author    Bastian Allgeier <bastian@getkirby.com>,
- *            Lukas Bestle <lukas@getkirby.com>
- * @link      https://getkirby.com
  * @copyright Bastian Allgeier
  * @license   https://opensource.org/licenses/MIT
+ * @since     3.5.4
  */
 class Svg extends Xml
 {
@@ -33,6 +30,8 @@ class Svg extends Xml
 
 	/**
 	 * Global list of allowed attribute prefixes
+	 *
+	 * @var list<string>
 	 */
 	public static array $allowedAttrPrefixes = [
 		'aria-',
@@ -41,6 +40,8 @@ class Svg extends Xml
 
 	/**
 	 * Global list of allowed attributes
+	 *
+	 * @var list<string>
 	 */
 	public static array $allowedAttrs = [
 		// core attributes
@@ -265,12 +266,14 @@ class Svg extends Xml
 	/**
 	 * Allowed hostnames for HTTP(S) URLs
 	 *
-	 * @var array|true
+	 * @var list<string>|true
 	 */
-	public static array|bool $allowedDomains = [];
+	public static array|true $allowedDomains = [];
 
 	/**
 	 * Associative array of all allowed namespace URIs
+	 *
+	 * @var array<string, string>
 	 */
 	public static array $allowedNamespaces = [
 		''      => 'http://www.w3.org/2000/svg',
@@ -283,6 +286,8 @@ class Svg extends Xml
 	 * for this tag, `true` to allow any attribute from the
 	 * `allowedAttrs` list or `false` to allow the tag without
 	 * any attributes
+	 *
+	 * @var array<string, list<string>|bool>
 	 */
 	public static array $allowedTags = [
 		'a' => true,
@@ -359,6 +364,8 @@ class Svg extends Xml
 	 *
 	 * IMPORTANT: Use lower-case names here because
 	 * of the case-insensitive matching
+	 *
+	 * @var list<string>
 	 */
 	public static array $disallowedTags = [
 		'animate',
@@ -387,22 +394,62 @@ class Svg extends Xml
 	];
 
 	/**
+	 * Returns the sanitization options for the handler
+	 * @internal
+	 *
+	 * @param $isExternal Whether the string is from an external file
+	 *                   that may be accessed directly
+	 * @return array<string, mixed>
+	 */
+	public static function options(bool $isExternal): array
+	{
+		return [
+			...parent::options($isExternal),
+			'allowedAttrPrefixes' => static::$allowedAttrPrefixes,
+			'allowedAttrs'        => static::$allowedAttrs,
+			'allowedNamespaces'   => static::$allowedNamespaces,
+			'allowedTags'         => static::$allowedTags,
+			'disallowedTags'      => static::$disallowedTags,
+		];
+	}
+
+	/**
+	 * Parses the given string into a `Toolkit\Dom` object
+	 *
+	 * @throws InvalidArgumentException If the file couldn't be parsed
+	 */
+	protected static function parse(string $string): Dom
+	{
+		$svg  = parent::parse($string);
+		$root = $svg->document()->documentElement->nodeName;
+
+		// basic validation before we continue sanitizing/validating
+		if ($root !== 'svg') {
+			throw new InvalidArgumentException(
+				message: 'The file is not a SVG (got <' . $root . '>)'
+			);
+		}
+
+		return $svg;
+	}
+
+	/**
 	 * Custom callback for additional attribute sanitization
 	 * @internal
 	 *
-	 * @return array Array with exception objects for each modification
+	 * @return list<InvalidArgumentException> Exceptions for each modification
 	 */
 	public static function sanitizeAttr(DOMAttr $attr, array $options): array
 	{
 		$element = $attr->ownerElement;
 		$name    = $attr->name;
-		$value   = $attr->value;
-		$errors = [];
+		$value   = Url::normalize($attr->value);
+		$errors  = [];
 
 		// block nested <use> elements ("Billion Laughs" DoS attack)
 		if (
 			$element->localName === 'use' &&
-			Str::contains($name, 'href') !== false &&
+			Str::contains($name, 'href') === true &&
 			Str::startsWith($value, '#') === true
 		) {
 			// find the target (used element)
@@ -416,8 +463,8 @@ class Svg extends Xml
 				$target->getElementsByTagName('use')->count() > 0
 			) {
 				$errors[] = new InvalidArgumentException(
-					'Nested "use" elements are not allowed' .
-					' (used in line ' . $element->getLineNo() . ')'
+					message: 'Nested "use" elements are not allowed' .
+						' (used in line ' . $element->getLineNo() . ')'
 				);
 				$element->removeAttributeNode($attr);
 			}
@@ -430,10 +477,12 @@ class Svg extends Xml
 	 * Custom callback for additional element sanitization
 	 * @internal
 	 *
-	 * @return array Array with exception objects for each modification
+	 * @return list<InvalidArgumentException> Exception objects for each modification
 	 */
-	public static function sanitizeElement(DOMElement $element, array $options): array
-	{
+	public static function sanitizeElement(
+		DOMElement $element,
+		array $options
+	): array {
 		$errors = [];
 
 		// check for URLs inside <style> elements
@@ -441,8 +490,8 @@ class Svg extends Xml
 			foreach (Dom::extractUrls($element->textContent) as $url) {
 				if (Dom::isAllowedUrl($url, $options) !== true) {
 					$errors[] = new InvalidArgumentException(
-						'The URL is not allowed in the "style" element' .
-						' (around line ' . $element->getLineNo() . ')'
+						message: 'The URL is not allowed in the "style" element' .
+							' (around line ' . $element->getLineNo() . ')'
 					);
 					Dom::remove($element);
 				}
@@ -456,46 +505,12 @@ class Svg extends Xml
 	 * Custom callback for additional doctype validation
 	 * @internal
 	 */
-	public static function validateDoctype(DOMDocumentType $doctype, array $options): void
-	{
+	public static function validateDoctype(
+		DOMDocumentType $doctype,
+		array $options
+	): void {
 		if (mb_strtolower($doctype->name) !== 'svg') {
-			throw new InvalidArgumentException('Invalid doctype');
+			throw new InvalidArgumentException(message: 'Invalid doctype');
 		}
-	}
-
-	/**
-	 * Returns the sanitization options for the handler
-	 *
-	 * @param bool $isExternal Whether the string is from an external file
-	 *                         that may be accessed directly
-	 */
-	protected static function options(bool $isExternal): array
-	{
-		return array_merge(parent::options($isExternal), [
-			'allowedAttrPrefixes' => static::$allowedAttrPrefixes,
-			'allowedAttrs'        => static::$allowedAttrs,
-			'allowedNamespaces'   => static::$allowedNamespaces,
-			'allowedTags'         => static::$allowedTags,
-			'disallowedTags'      => static::$disallowedTags,
-		]);
-	}
-
-	/**
-	 * Parses the given string into a `Toolkit\Dom` object
-	 *
-	 * @throws \Kirby\Exception\InvalidArgumentException If the file couldn't be parsed
-	 */
-	protected static function parse(string $string): Dom
-	{
-		$svg = parent::parse($string);
-
-		// basic validation before we continue sanitizing/validating
-		$rootName = $svg->document()->documentElement->nodeName;
-
-		if ($rootName !== 'svg') {
-			throw new InvalidArgumentException('The file is not a SVG (got <' . $rootName . '>)');
-		}
-
-		return $svg;
 	}
 }

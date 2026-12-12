@@ -3,6 +3,7 @@
 namespace Kirby\Toolkit;
 
 use Base32\Base32;
+use InvalidArgumentException as GlobalInvalidArgumentException;
 use Kirby\Exception\InvalidArgumentException;
 use SensitiveParameter;
 
@@ -10,13 +11,10 @@ use SensitiveParameter;
  * The TOTP class handles the generation and verification
  * of time-based one-time passwords according to RFC6238
  * with the SHA1 algorithm, 30 second intervals and 6 digits
- * @since 4.0.0
  *
- * @package   Kirby Toolkit
- * @author    Lukas Bestle <lukas@getkirby.com>
- * @link      https://getkirby.com
  * @copyright Bastian Allgeier
  * @license   https://opensource.org/licenses/MIT
+ * @since     4.0.0
  */
 class Totp
 {
@@ -26,39 +24,50 @@ class Totp
 	protected string $secret;
 
 	/**
-	 * Class constructor
-	 *
-	 * @param string|null $secret Existing secret in Base32 format
-	 *                            or `null` to generate a new one
-	 * @param bool $force Whether to skip the secret length validation;
-	 *                    WARNING: Only ever set this to `true` when
-	 *                    generating codes for third-party services
+	 * @param $secret Existing secret in Base32 format
+	 *               or `null` to generate a new one
+	 * @param $force Whether to skip the secret length validation;
+	 *              WARNING: Only ever set this to `true` when
+	 *              generating codes for third-party services
 	 */
 	public function __construct(
 		#[SensitiveParameter]
 		string|null $secret = null,
 		bool $force = false
 	) {
-		// if provided, decode the existing secret into binary
+		// if provided, decode the existing secret into binary;
+		// otherwise generate a new one (20 bytes = length of the SHA1 HMAC)
 		if ($secret !== null) {
-			$this->secret = Base32::decode($secret);
-		}
+			// the decoder is strict, so normalize case, spaces and padding
+			$secret = strtoupper(preg_replace('/\s+/', '', $secret));
+			$secret = str_pad($secret, (int)ceil(strlen($secret) / 8) * 8, '=');
 
-		// otherwise generate a new one;
-		// 20 bytes are the length of the SHA1 HMAC
-		$this->secret ??= random_bytes(20);
+			try {
+				$this->secret = Base32::decode($secret);
+			} catch (GlobalInvalidArgumentException $e) {
+				throw new InvalidArgumentException(
+					message: 'TOTP secrets should be 32 Base32 digits (= 20 bytes)',
+					previous: $e
+				);
+			}
+		} else {
+			$this->secret = random_bytes(20);
+		}
 
 		// safety check to avoid accidental insecure secrets
 		if ($force === false && strlen($this->secret) !== 20) {
-			throw new InvalidArgumentException('TOTP secrets should be 32 Base32 digits (= 20 bytes)');
+			throw new InvalidArgumentException(
+				message: 'TOTP secrets should be 32 Base32 digits (= 20 bytes)'
+			);
 		}
 	}
 
 	/**
 	 * Generates the current TOTP code
 	 *
-	 * @param int $offset Optional counter offset to generate
-	 *                    previous or upcoming codes
+	 * @param $offset Optional counter offset to generate
+	 *               previous or upcoming codes
+	 * @return numeric-string
 	 */
 	public function generate(int $offset = 0): string
 	{
@@ -76,7 +85,6 @@ class Totp
 		}
 		// @codeCoverageIgnoreEnd
 
-		// create a binary HMAC from the binary counter and the binary secret
 		$binaryHmac = hash_hmac('sha1', $binaryCounter, $this->secret, true);
 
 		// convert the HMAC into an array of byte values (from 0-255)
@@ -89,10 +97,8 @@ class Totp
 			($bytes[$byteOffset + 3] << 8) |
 			$bytes[$byteOffset + 4];
 
-		// truncate the resulting number to at max six digits
 		$code %= 1000000;
 
-		// format as a six-digit string, left-padded with zeros
 		return sprintf('%06d', $code);
 	}
 
@@ -107,8 +113,9 @@ class Totp
 	/**
 	 * Returns a `otpauth://` URI for use in a setup QR code or link
 	 *
-	 * @param string $issuer Name of the site the code is valid for
-	 * @param string $label Account name the code is valid for
+	 * @param $issuer Name of the site the code is valid for
+	 * @param $label Account name the code is valid for
+	 * @return non-empty-string
 	 */
 	public function uri(string $issuer, string $label): string
 	{
@@ -131,14 +138,16 @@ class Totp
 		// from user input to increase UX
 		$totp = preg_replace('/[^0-9]/', '', $totp);
 
-		// also allow the previous and upcoming codes
-		// to account for time sync issues
+		// also allow the previous and upcoming codes to
+		// account for time sync issues. Accumulate via OR
+		// without short-circuiting so the total time does
+		// not leak which window matched.
+		$matched = 0;
+
 		foreach ([0, -1, 1] as $offset) {
-			if (hash_equals($this->generate($offset), $totp) === true) {
-				return true;
-			}
+			$matched |= (int)hash_equals($this->generate($offset), $totp);
 		}
 
-		return false;
+		return $matched === 1;
 	}
 }

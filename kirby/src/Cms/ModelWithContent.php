@@ -3,30 +3,39 @@
 namespace Kirby\Cms;
 
 use Closure;
+use Kirby\Blueprint\Blueprint;
+use Kirby\Blueprint\PageBlueprint;
 use Kirby\Content\Content;
-use Kirby\Content\ContentStorage;
-use Kirby\Content\ContentTranslation;
-use Kirby\Content\PlainTextContentStorageHandler;
+use Kirby\Content\ImmutableMemoryStorage;
+use Kirby\Content\Lock;
+use Kirby\Content\LockedContentException;
+use Kirby\Content\MemoryStorage;
+use Kirby\Content\Storage;
+use Kirby\Content\Translation;
+use Kirby\Content\Translations;
+use Kirby\Content\Version;
+use Kirby\Content\VersionId;
+use Kirby\Content\Versions;
 use Kirby\Exception\InvalidArgumentException;
 use Kirby\Exception\NotFoundException;
+use Kirby\Form\Fields;
 use Kirby\Form\Form;
-use Kirby\Panel\Model;
+use Kirby\Panel\Model as PanelModel;
+use Kirby\Toolkit\A;
+use Kirby\Toolkit\BlockCollectionAccess;
+use Kirby\Toolkit\HtmlString;
 use Kirby\Toolkit\Str;
 use Kirby\Uuid\Identifiable;
 use Kirby\Uuid\Uuid;
-use Kirby\Uuid\Uuids;
 use Throwable;
 
 /**
  * ModelWithContent
  *
- * @package   Kirby Cms
- * @author    Bastian Allgeier <bastian@getkirby.com>
- * @link      https://getkirby.com
  * @copyright Bastian Allgeier
  * @license   https://getkirby.com/license
  */
-abstract class ModelWithContent implements Identifiable
+abstract class ModelWithContent extends Model implements Identifiable
 {
 	/**
 	 * Each model must define a CLASS_ALIAS
@@ -34,24 +43,24 @@ abstract class ModelWithContent implements Identifiable
 	 * The CLASS_ALIAS is a short human-readable
 	 * version of the class name, i.e. page.
 	 */
-	public const CLASS_ALIAS = null;
+	public const string|null CLASS_ALIAS = null;
+
+	public static App|null $kirby = null;
 
 	/**
 	 * Cached array of valid blueprints
 	 * that could be used for the model
+	 *
+	 * @var list<array<string, mixed>>|null
 	 */
 	public array|null $blueprints = null;
 
-	public Content|null $content;
-	public static App $kirby;
-	protected Site|null $site;
-	protected ContentStorage $storage;
-	public Collection|null $translations = null;
-
 	/**
-	 * Store values used to initilaize object
+	 * Store values used to initialize object
 	 */
 	protected array $propertyData = [];
+	protected Site|null $site;
+	protected Storage|null $storage = null;
 
 	public function __construct(array $props = [])
 	{
@@ -64,40 +73,94 @@ abstract class ModelWithContent implements Identifiable
 	}
 
 	/**
+	 * Makes it possible to convert the entire model
+	 * to a string. Mostly useful for debugging
+	 */
+	public function __toString(): string
+	{
+		return (string)$this->id();
+	}
+
+	/**
+	 * Returns the url to the api endpoint
+	 */
+	abstract public function apiUrl(bool $relative = false): string;
+
+	/**
 	 * Returns the blueprint of the model
 	 */
 	abstract public function blueprint(): Blueprint;
 
 	/**
 	 * Returns an array with all blueprints that are available
+	 *
+	 * @return list<array<string, mixed>>
 	 */
-	public function blueprints(string|null $inSection = null): array
+	public function blueprints(string|null $inField = null): array
 	{
-		// helper function
-		$toBlueprints = function (array $sections): array {
-			$blueprints = [];
-
-			foreach ($sections as $section) {
-				if ($section === null) {
-					continue;
-				}
-
-				foreach ((array)$section->blueprints() as $blueprint) {
-					$blueprints[$blueprint['name']] = $blueprint;
-				}
-			}
-
-			return array_values($blueprints);
-		};
-
-		$blueprint = $this->blueprint();
-
-		// no caching for when collecting for specific section
-		if ($inSection !== null) {
-			return $toBlueprints([$blueprint->section($inSection)]);
+		// no caching for when collecting for a specific field
+		if ($inField === null && $this->blueprints !== null) {
+			return $this->blueprints;
 		}
 
-		return $this->blueprints ??= $toBlueprints($blueprint->sections());
+		$names      = $this->blueprint()->acceptRules()->pageBlueprints($inField);
+		$blueprints = [];
+
+		foreach ($names as $name) {
+			// the full blueprint, so that a title inherited
+			// through `extends` is taken into account
+			try {
+				$blueprint = PageBlueprint::factory($this, 'pages/' . $name);
+			} catch (Throwable) {
+				$blueprint = null;
+			}
+
+			// a blueprint that cannot be loaded or
+			// created still needs an entry by its name
+			$blueprint = match ($blueprint) {
+				null    => [
+					'name'  => basename($name),
+					'title' => ucfirst($name),
+				],
+				default => [
+					'name'  => basename($blueprint->name()),
+					'title' => $blueprint->title(),
+				]
+			};
+
+			$blueprints[$blueprint['name']] = $blueprint;
+		}
+
+		$blueprints = array_values($blueprints);
+
+		if ($inField !== null) {
+			return $blueprints;
+		}
+
+		return $this->blueprints = $blueprints;
+	}
+
+	/**
+	 * Moves or copies the model to a new storage instance/type
+	 * @since 5.0.0
+	 * @unstable
+	 */
+	#[BlockCollectionAccess]
+	public function changeStorage(Storage|string $toStorage, bool $copy = false): static
+	{
+		if (is_string($toStorage) === true) {
+			if (is_subclass_of($toStorage, Storage::class) === false) {
+				throw new InvalidArgumentException('Invalid storage class');
+			}
+
+			$toStorage = new $toStorage($this);
+		}
+
+		$method = $copy ? 'copyAll' : 'moveAll';
+
+		$this->storage()->$method(to: $toStorage);
+		$this->storage = $toStorage;
+		return $this;
 	}
 
 	/**
@@ -106,9 +169,25 @@ abstract class ModelWithContent implements Identifiable
 	 *
 	 * @todo eventually refactor without need of propertyData
 	 */
+	#[BlockCollectionAccess]
 	public function clone(array $props = []): static
 	{
-		return new static(array_replace_recursive($this->propertyData, $props));
+		$props = array_replace_recursive($this->propertyData, $props);
+		$clone = new static($props);
+
+		// Move the clone to a new instance of the same storage class
+		// The storage classes might need to rely on the model instance
+		// and thus we need to make sure that the cloned object is
+		// passed on to the new storage instance
+		$storage = match (true) {
+			isset($props['content']),
+			isset($props['translations']) => $clone->storage()::class,
+			default                       => $this->storage()::class
+		};
+
+		$clone->changeStorage($storage);
+
+		return $clone;
 	}
 
 	/**
@@ -123,92 +202,29 @@ abstract class ModelWithContent implements Identifiable
 	/**
 	 * Returns the content
 	 *
-	 * @throws \Kirby\Exception\InvalidArgumentException If the language for the given code does not exist
+	 * @throws NotFoundException If the language for the given code does not exist
 	 */
 	public function content(string|null $languageCode = null): Content
 	{
-		// single language support
-		if ($this->kirby()->multilang() === false) {
-			if ($this->content instanceof Content) {
-				return $this->content;
-			}
-
-			// don't normalize field keys (already handled by the `Data` class)
-			return $this->content = new Content($this->readContent(), $this, false);
-		}
-
 		// get the targeted language
-		$language = $this->kirby()->language($languageCode);
+		$language  = Language::ensure($languageCode ?? 'current');
+		$versionId = VersionId::$render ?? 'latest';
+		$version   = $this->version($versionId);
 
-		// stop if the language does not exist
-		if ($language === null) {
-			throw new InvalidArgumentException('Invalid language: ' . $languageCode);
+		if ($version->exists($language) === true) {
+			return $version->content($language);
 		}
 
-		// only fetch from cache for the current language
-		if ($languageCode === null && $this->content instanceof Content) {
-			return $this->content;
-		}
-
-		// get the translation by code
-		$translation = $this->translation($language->code());
-
-		// don't normalize field keys (already handled by the `ContentTranslation` class)
-		$content = new Content($translation->content(), $this, false);
-
-		// only store the content for the current language
-		if ($languageCode === null) {
-			$this->content = $content;
-		}
-
-		return $content;
-	}
-
-	/**
-	 * Returns the absolute path to the content file;
-	 * NOTE: only supports the published content file
-	 * (use `$model->storage()->contentFile()` for other versions)
-	 * @internal
-	 * @deprecated 4.0.0
-	 * @todo Remove in v5
-	 * @codeCoverageIgnore
-	 *
-	 * @throws \Kirby\Exception\InvalidArgumentException If the language for the given code does not exist
-	 */
-	public function contentFile(
-		string|null $languageCode = null,
-		bool $force = false
-	): string {
-		Helpers::deprecated('The internal $model->contentFile() method has been deprecated. You can use $model->storage()->contentFile() instead, however please note that this method is also internal and may be removed in the future.', 'model-content-file');
-
-		return $this->storage()->contentFile(
-			$this->storage()->defaultVersion(),
-			$languageCode,
-			$force
-		);
-	}
-
-	/**
-	 * Returns an array with all content files;
-	 * NOTE: only supports the published content file
-	 * (use `$model->storage()->contentFiles()` for other versions)
-	 * @deprecated 4.0.0
-	 * @todo Remove in v5
-	 * @codeCoverageIgnore
-	 */
-	public function contentFiles(): array
-	{
-		Helpers::deprecated('The internal $model->contentFiles() method has been deprecated. You can use $model->storage()->contentFiles() instead, however please note that this method is also internal and may be removed in the future.', 'model-content-file');
-
-		return $this->storage()->contentFiles(
-			$this->storage()->defaultVersion()
-		);
+		return $this->version()->content($language);
 	}
 
 	/**
 	 * Prepares the content that should be written
 	 * to the text file
-	 * @internal
+	 * @unstable
+	 *
+	 * @param array<string, mixed> $data
+	 * @return array<string, mixed>
 	 */
 	public function contentFileData(
 		array $data,
@@ -218,100 +234,171 @@ abstract class ModelWithContent implements Identifiable
 	}
 
 	/**
-	 * Returns the absolute path to the
-	 * folder in which the content file is
-	 * located
-	 * @internal
-	 * @deprecated 4.0.0
-	 * @todo Remove in v5
-	 * @codeCoverageIgnore
-	 */
-	public function contentFileDirectory(): string|null
-	{
-		Helpers::deprecated('The internal $model->contentFileDirectory() method has been deprecated. Please let us know via a GitHub issue if you need this method and tell us your use case.', 'model-content-file');
-		return $this->root();
-	}
-
-	/**
-	 * Returns the extension of the content file
-	 * @internal
-	 * @deprecated 4.0.0
-	 * @todo Remove in v5
-	 * @codeCoverageIgnore
-	 */
-	public function contentFileExtension(): string
-	{
-		Helpers::deprecated('The internal $model->contentFileName() method has been deprecated. Please let us know via a GitHub issue if you need this method and tell us your use case.', 'model-content-file');
-		return $this->kirby()->contentExtension();
-	}
-
-	/**
-	 * Needs to be declared by the final model
-	 * @internal
-	 * @deprecated 4.0.0
-	 * @todo Remove in v5
-	 * @codeCoverageIgnore
-	 */
-	abstract public function contentFileName(): string;
-
-	/**
 	 * Converts model to new blueprint
 	 * incl. its content for all translations
 	 */
 	protected function convertTo(string $blueprint): static
 	{
-		// first close object with new blueprint as template
-		$new = $this->clone(['template' => $blueprint]);
+		// Make sure that no other user is editing the content
+		// right now before any of the versions get converted
+		$lock = $this->lock();
 
-		// temporary compatibility change (TODO: also convert changes)
-		$identifier = $this->storage()->defaultVersion();
-
-		// for multilang, we go through all translations and
-		// covnert the content for each of them, remove the content file
-		// to rewrite it with converted content afterwards
-		if ($this->kirby()->multilang() === true) {
-			$translations = [];
-
-			foreach ($this->kirby()->languages()->codes() as $code) {
-				if ($this->translation($code)?->exists() === true) {
-					$content = $this->content($code)->convertTo($blueprint);
-
-					// delete the old text file
-					$this->storage()->delete(
-						$identifier,
-						$code
-					);
-
-					// save to re-create the translation content file
-					// with the converted/updated content
-					$new->save($content, $code);
-				}
-
-				$translations[] = [
-					'code'    => $code,
-					'content' => $content ?? null
-				];
-			}
-
-			// cloning the object with the new translations content ensures
-			// that `propertyData` prop does not hold any old translations
-			// content that could surface on subsequent cloning
-			return $new->clone(['translations' => $translations]);
+		if ($lock->isLocked() === true) {
+			throw new LockedContentException(
+				lock: $lock,
+				key: 'content.lock.update'
+			);
 		}
 
-		// for single language setups, we do the same,
-		// just once for the main content
-		$content = $this->content()->convertTo($blueprint);
+		// Keep a copy of the old model with the original storage handler.
+		// This will be used to delete the old versions.
+		$old = $this->clone();
 
-		// delete the old text file
-		$this->storage()->delete($identifier, 'default');
+		// Clone the object with the new blueprint as template
+		$new = $this->clone(['template' => $blueprint]);
 
-		return $new->save($content);
+		// Make sure to use the same storage class as the original model.
+		// This is needed if the model has been constructed with `content` or
+		// `translations` props. In this case, the storage would be set to
+		// `MemoryStorage` in the clone method again, even if it might have been
+		// changed before.
+		$new->changeStorage($this->storage()::class);
+
+		// Copy this instance into immutable storage.
+		// Moving the content would prematurely delete the old content storage entries.
+		// But we need to keep them until the new content is written.
+		$this->changeStorage(
+			toStorage: new ImmutableMemoryStorage(
+				model: $this,
+				nextModel: $new
+			),
+			copy: true
+		);
+
+		// Get all languages to loop through
+		$languages = Languages::ensure();
+
+		// Convert the latest version before the changes version.
+		// Creating the changes version tracks the model by its UUID,
+		// which has to be readable from the new latest version by then.
+		$versions = [
+			$old->version('latest'),
+			$old->version('changes')
+		];
+
+		// Keep track of all converted versions
+		$converted = [];
+
+		// Save all converted versions first. The old versions
+		// are only deleted afterwards. This way a failing
+		// storage handler cannot destroy the old content
+		// before the new content has been written.
+		foreach ($versions as $oldVersion) {
+			// Loop through all languages
+			foreach ($languages as $language) {
+				// Skip non-existing versions
+				if ($oldVersion->exists($language) === false) {
+					continue;
+				}
+
+				// Convert the fields of the version to the new blueprint.
+				// The fields are read directly to only convert the fields
+				// of the version itself without the fallback to the
+				// default language.
+				$fields = $oldVersion->read($language) ?? [];
+				unset($fields['lock']);
+
+				$content = new Content(
+					parent: $old,
+					data: $fields,
+					normalize: false
+				);
+
+				// Save to create or update the new version
+				// with the converted/updated content
+				$new->version($oldVersion->id())->save(
+					fields: $content->convertTo($blueprint),
+					language: $language
+				);
+
+				$converted[] = [$oldVersion->id(), $language];
+			}
+		}
+
+		// Delete the old versions. This will also remove the
+		// content files from the storage if this is a plain text
+		// storage instance.
+		foreach ($converted as [$versionId, $language]) {
+			// The old version has already been overwritten if its
+			// storage location does not depend on the template
+			// (e.g. the content files of files)
+			if ($old->storage()->isSameStorageLocation(
+				fromVersionId: $versionId,
+				fromLanguage: $language,
+				toStorage: $new->storage()
+			) === true) {
+				continue;
+			}
+
+			$old->storage()->delete($versionId, $language);
+		}
+
+		return $new;
+	}
+
+	/**
+	 * Creates the content for a new model by merging the given
+	 * values with the defaults from the model's blueprint and
+	 * converting all of them to their storable values
+	 *
+	 * @since 5.6.0
+	 *
+	 * @param array<string, mixed> $content
+	 * @return array<string, mixed>
+	 */
+	public function createContent(array $content = []): array
+	{
+		$fields = Fields::for($this, 'default');
+
+		return $fields
+			->fill($fields->defaults())
+			->fill($content)
+			->toStoredValues();
+	}
+
+	/**
+	 * Converts the content of the given translations to the values
+	 * that will be stored by running each of them through the fields
+	 * of the model's blueprint
+	 *
+	 * @since 5.6.0
+	 */
+	public function createTranslations(array|null $translations = null): array|null
+	{
+		if ($translations === null) {
+			return null;
+		}
+
+		return A::map($translations, function (array $translation): array {
+			$content = array_change_key_case($translation['content'] ?? []);
+			$fields  = Fields::for($this, $translation['code'] ?? 'default');
+
+			// only convert the values that have been passed;
+			// fields that are missing in the translation
+			// must not be added to it
+			$translation['content'] = array_intersect_key(
+				$fields->fill($content)->toStoredValues(),
+				$content
+			);
+
+			return $translation;
+		});
 	}
 
 	/**
 	 * Decrement a given field value
 	 */
+	#[BlockCollectionAccess]
 	public function decrement(
 		string $field,
 		int $by = 1,
@@ -331,24 +418,19 @@ abstract class ModelWithContent implements Identifiable
 	 */
 	public function errors(): array
 	{
-		$errors = [];
-
-		foreach ($this->blueprint()->sections() as $section) {
-			$errors = array_merge($errors, $section->errors());
-		}
-
-		return $errors;
+		return Form::for($this)->errors();
 	}
 
 	/**
 	 * Creates a clone and fetches all
 	 * lazy-loaded getters to get a full copy
 	 */
+	#[BlockCollectionAccess]
 	public function hardcopy(): static
 	{
 		$clone = $this->clone();
 
-		foreach (get_object_vars($clone) as $name => $default) {
+		foreach (array_keys(get_object_vars($clone)) as $name) {
 			if (method_exists($clone, $name) === true) {
 				$clone->$name();
 			}
@@ -368,6 +450,7 @@ abstract class ModelWithContent implements Identifiable
 	/**
 	 * Increment a given field value
 	 */
+	#[BlockCollectionAccess]
 	public function increment(
 		string $field,
 		int $by = 1,
@@ -375,7 +458,7 @@ abstract class ModelWithContent implements Identifiable
 	): static {
 		$value = (int)$this->content()->get($field)->value() + $by;
 
-		if ($max && $value > $max) {
+		if ($max !== null && $value > $max) {
 			$value = $max;
 		}
 
@@ -383,20 +466,11 @@ abstract class ModelWithContent implements Identifiable
 	}
 
 	/**
-	 * Checks if the model is locked for the current user
-	 */
-	public function isLocked(): bool
-	{
-		$lock = $this->lock();
-		return $lock && $lock->isLocked() === true;
-	}
-
-	/**
 	 * Checks if the data has any errors
 	 */
 	public function isValid(): bool
 	{
-		return Form::for($this)->isValid() === true;
+		return $this->version('latest')->isValid('current');
 	}
 
 	/**
@@ -408,35 +482,18 @@ abstract class ModelWithContent implements Identifiable
 	}
 
 	/**
-	 * Returns the lock object for this model
-	 *
-	 * Only if a content directory exists,
-	 * virtual pages will need to overwrite this method
+	 * Returns lock for the model
 	 */
-	public function lock(): ContentLock|null
+	public function lock(): Lock
 	{
-		$dir = $this->root();
-
-		if ($this::CLASS_ALIAS === 'file') {
-			$dir = dirname($dir);
-		}
-
-		if (
-			$this->kirby()->option('content.locking', true) &&
-			is_string($dir) === true &&
-			file_exists($dir) === true
-		) {
-			return new ContentLock($this);
-		}
-
-		return null;
+		return $this->version('changes')->lock('*');
 	}
 
 	/**
 	 * Returns the panel info of the model
 	 * @since 3.6.0
 	 */
-	abstract public function panel(): Model;
+	abstract public function panel(): PanelModel;
 
 	/**
 	 * Must return the permissions object for the model
@@ -450,16 +507,14 @@ abstract class ModelWithContent implements Identifiable
 	 */
 	public function purge(): static
 	{
-		$this->blueprints   = null;
-		$this->content      = null;
-		$this->translations = null;
-
+		$this->blueprints = null;
 		return $this;
 	}
 
 	/**
 	 * Creates a string query, starting from the model
-	 * @internal
+	 *
+	 * @param class-string|null $expect Class the result must be an instance of
 	 */
 	public function query(
 		string|null $query = null,
@@ -488,113 +543,45 @@ abstract class ModelWithContent implements Identifiable
 	}
 
 	/**
-	 * Read the content from the content file
-	 * @internal
-	 */
-	public function readContent(string|null $languageCode = null): array
-	{
-		try {
-			return $this->storage()->read(
-				$this->storage()->defaultVersion(),
-				$languageCode
-			);
-		} catch (NotFoundException) {
-			// only if the content file really does not exist, it's ok
-			// to return empty content. Otherwise this could lead to
-			// content loss in case of file reading issues
-			return [];
-		}
-	}
-
-	/**
 	 * Returns the absolute path to the model
 	 */
 	abstract public function root(): string|null;
 
 	/**
-	 * Stores the content on disk
-	 * @internal
+	 * Low-level method to save the model with the given data.
+	 * Consider using `::update()` instead.
 	 */
+	#[BlockCollectionAccess]
 	public function save(
 		array|null $data = null,
 		string|null $languageCode = null,
 		bool $overwrite = false
 	): static {
-		if ($this->kirby()->multilang() === true) {
-			return $this->saveTranslation($data, $languageCode, $overwrite);
-		}
-
-		return $this->saveContent($data, $overwrite);
-	}
-
-	/**
-	 * Save the single language content
-	 */
-	protected function saveContent(
-		array|null $data = null,
-		bool $overwrite = false
-	): static {
 		// create a clone to avoid modifying the original
 		$clone = $this->clone();
 
-		// merge the new data with the existing content
-		$clone->content()->update($data, $overwrite);
+		// move the old model into memory
+		$this->changeStorage(
+			toStorage: new ImmutableMemoryStorage(
+				model: $this,
+				nextModel: $clone
+			),
+			copy: true
+		);
 
-		// send the full content array to the writer
-		$clone->writeContent($clone->content()->toArray());
+		// update the clone
+		$clone->version()->save(
+			$data ?? [],
+			$languageCode ?? 'current',
+			$overwrite
+		);
 
-		return $clone;
-	}
+		ModelState::update(
+			method: 'set',
+			current: $this,
+			next: $clone
+		);
 
-	/**
-	 * Save a translation
-	 *
-	 * @throws \Kirby\Exception\InvalidArgumentException If the language for the given code does not exist
-	 */
-	protected function saveTranslation(
-		array|null $data = null,
-		string|null $languageCode = null,
-		bool $overwrite = false
-	): static {
-		// create a clone to not touch the original
-		$clone = $this->clone();
-
-		// fetch the matching translation and update all the strings
-		$translation = $clone->translation($languageCode);
-
-		if ($translation === null) {
-			throw new InvalidArgumentException('Invalid language: ' . $languageCode);
-		}
-
-		// get the content to store
-		$content      = $translation->update($data, $overwrite)->content();
-		$kirby        = $this->kirby();
-		$languageCode = $kirby->languageCode($languageCode);
-
-		// remove all untranslatable fields
-		if ($languageCode !== $kirby->defaultLanguage()->code()) {
-			foreach ($this->blueprint()->fields() as $field) {
-				if (($field['translate'] ?? true) === false) {
-					$content[strtolower($field['name'])] = null;
-				}
-			}
-
-			// remove UUID for non-default languages
-			if (Uuids::enabled() === true && isset($content['uuid']) === true) {
-				$content['uuid'] = null;
-			}
-
-			// merge the translation with the new data
-			$translation->update($content, true);
-		}
-
-		// send the full translation array to the writer
-		$clone->writeContent($translation->content(), $languageCode);
-
-		// reset the content object
-		$clone->content = null;
-
-		// return the updated model
 		return $clone;
 	}
 
@@ -605,11 +592,13 @@ abstract class ModelWithContent implements Identifiable
 	 */
 	protected function setContent(array|null $content = null): static
 	{
-		if ($content !== null) {
-			$content = new Content($content, $this);
+		if ($content === null) {
+			return $this;
 		}
 
-		$this->content = $content;
+		$this->changeStorage(MemoryStorage::class, copy: true);
+		$this->version()->save($content, 'default');
+
 		return $this;
 	}
 
@@ -620,17 +609,17 @@ abstract class ModelWithContent implements Identifiable
 	 */
 	protected function setTranslations(array|null $translations = null): static
 	{
-		if ($translations !== null) {
-			$this->translations = new Collection();
-
-			foreach ($translations as $props) {
-				$props['parent'] = $this;
-				$translation = new ContentTranslation($props);
-				$this->translations->data[$translation->code()] = $translation;
-			}
-		} else {
-			$this->translations = null;
+		if ($translations === null) {
+			return $this;
 		}
+
+		$this->changeStorage(MemoryStorage::class, copy: true);
+
+		Translations::create(
+			model: $this,
+			version: $this->version(),
+			translations: $translations
+		);
 
 		return $this;
 	}
@@ -645,14 +634,10 @@ abstract class ModelWithContent implements Identifiable
 
 	/**
 	 * Returns the content storage handler
-	 * @internal
 	 */
-	public function storage(): ContentStorage
+	public function storage(): Storage
 	{
-		return $this->storage ??= new ContentStorage(
-			model:   $this,
-			handler: PlainTextContentStorageHandler::class
-		);
+		return $this->storage ??= $this->kirby()->storage($this);
 	}
 
 	/**
@@ -667,12 +652,33 @@ abstract class ModelWithContent implements Identifiable
 	}
 
 	/**
+	 * String template builder with automatic HTML escaping,
+	 * marking the result as trusted HTML for the Panel.
+	 * Use this over `toSafeString()` whenever the result is
+	 * rendered as HTML rather than used as plain text.
+	 * @since 6.0.0
+	 *
+	 * @param $template Template string or `null` to use the model ID
+	 * @param $fallback Fallback for tokens in the template that cannot be replaced
+	 *                 (`null` to keep the original token)
+	 */
+	public function toSafeHtmlString(
+		string|null $template = null,
+		array $data = [],
+		string|null $fallback = ''
+	): HtmlString {
+		return new HtmlString(
+			$this->toSafeString($template, $data, $fallback)
+		);
+	}
+
+	/**
 	 * String template builder with automatic HTML escaping
 	 * @since 3.6.0
 	 *
-	 * @param string|null $template Template string or `null` to use the model ID
-	 * @param string|null $fallback Fallback for tokens in the template that cannot be replaced
-	 *                              (`null` to keep the original token)
+	 * @param $template Template string or `null` to use the model ID
+	 * @param $fallback Fallback for tokens in the template that cannot be replaced
+	 *                 (`null` to keep the original token)
 	 */
 	public function toSafeString(
 		string|null $template = null,
@@ -685,10 +691,10 @@ abstract class ModelWithContent implements Identifiable
 	/**
 	 * String template builder
 	 *
-	 * @param string|null $template Template string or `null` to use the model ID
-	 * @param string|null $fallback Fallback for tokens in the template that cannot be replaced
-	 *                              (`null` to keep the original token)
-	 * @param string $handler For internal use
+	 * @param $template Template string or `null` to use the model ID
+	 * @param $fallback Fallback for tokens in the template that cannot be replaced
+	 *                 (`null` to keep the original token)
+	 * @param $handler For internal use
 	 */
 	public function toString(
 		string|null $template = null,
@@ -701,95 +707,78 @@ abstract class ModelWithContent implements Identifiable
 		}
 
 		if ($handler !== 'template' && $handler !== 'safeTemplate') {
-			throw new InvalidArgumentException('Invalid toString handler'); // @codeCoverageIgnore
+			throw new InvalidArgumentException(message: 'Invalid toString handler'); // @codeCoverageIgnore
 		}
 
-		$result = Str::$handler($template, array_replace([
+		return Str::$handler($template, array_replace([
 			'kirby'             => $this->kirby(),
 			'site'              => $this instanceof Site ? $this : $this->site(),
 			'model'             => $this,
 			static::CLASS_ALIAS => $this,
 		], $data), ['fallback' => $fallback]);
-
-		return $result;
-	}
-
-	/**
-	 * Makes it possible to convert the entire model
-	 * to a string. Mostly useful for debugging
-	 */
-	public function __toString(): string
-	{
-		return $this->id();
 	}
 
 	/**
 	 * Returns a single translation by language code
 	 * If no code is specified the current translation is returned
+	 *
+	 * @throws NotFoundException If the language does not exist
 	 */
 	public function translation(
 		string|null $languageCode = null
-	): ContentTranslation|null {
-		if ($language = $this->kirby()->language($languageCode)) {
-			return $this->translations()->find($language->code());
-		}
+	): Translation {
+		$language = Language::ensure($languageCode ?? 'current');
 
-		return null;
+		return new Translation(
+			model: $this,
+			version: $this->version(),
+			language: $language
+		);
 	}
 
 	/**
 	 * Returns the translations collection
 	 */
-	public function translations(): Collection
+	public function translations(): Translations
 	{
-		if ($this->translations !== null) {
-			return $this->translations;
-		}
-
-		$this->translations = new Collection();
-
-		foreach ($this->kirby()->languages() as $language) {
-			$translation = new ContentTranslation([
-				'parent' => $this,
-				'code'   => $language->code(),
-			]);
-
-			$this->translations->data[$translation->code()] = $translation;
-		}
-
-		return $this->translations;
+		return Translations::load(
+			model: $this,
+			version: $this->version()
+		);
 	}
 
 	/**
 	 * Updates the model data
 	 *
-	 * @throws \Kirby\Exception\InvalidArgumentException If the input array contains invalid values
+	 * @param array<string, mixed>|null $input
+	 * @throws InvalidArgumentException If the input array contains invalid values
 	 */
+	#[BlockCollectionAccess]
 	public function update(
 		array|null $input = null,
 		string|null $languageCode = null,
 		bool $validate = false
 	): static {
-		$form = Form::for($this, [
-			'ignoreDisabled' => $validate === false,
-			'input'          => $input,
-			'language'       => $languageCode,
-		]);
+		$form = Form::for(
+			model: $this,
+			language: $languageCode,
+		);
 
-		// validate the input
-		if ($validate === true && $form->isInvalid() === true) {
-			throw new InvalidArgumentException([
-				'fallback' => 'Invalid form with errors',
-				'details'  => $form->errors()
-			]);
+		$form->submit(
+			input: $input ?? [],
+			force: $validate === false
+		);
+
+		if ($validate === true) {
+			$form->validate();
 		}
 
 		return $this->commit(
 			'update',
 			[
 				static::CLASS_ALIAS => $this,
-				'values'            => $form->data(),
-				'strings'           => $form->strings(),
+				'values'            => $form->toFormValues(),
+				'strings'           => $form->toStoredValues(),
 				'languageCode'      => $languageCode
 			],
 			fn ($model, $values, $strings, $languageCode) =>
@@ -807,23 +796,23 @@ abstract class ModelWithContent implements Identifiable
 	}
 
 	/**
-	 * Low level data writer method
-	 * to store the given data on disk or anywhere else
-	 * @internal
+	 * Returns a content version instance
+	 * @since 5.0.0
 	 */
-	public function writeContent(array $data, string|null $languageCode = null): bool
+	public function version(VersionId|string|null $versionId = null): Version
 	{
-		$data = $this->contentFileData($data, $languageCode);
-		$id   = $this->storage()->defaultVersion();
+		return new Version(
+			model: $this,
+			id: VersionId::from($versionId ?? 'latest')
+		);
+	}
 
-		try {
-			// we can only update if the version already exists
-			$this->storage()->update($id, $languageCode, $data);
-		} catch (NotFoundException) {
-			// otherwise create a new version
-			$this->storage()->create($id, $languageCode, $data);
-		}
-
-		return true;
+	/**
+	 * Returns a versions collection
+	 * @since 5.0.0
+	 */
+	public function versions(): Versions
+	{
+		return Versions::load($this);
 	}
 }

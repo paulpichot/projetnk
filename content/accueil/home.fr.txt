@@ -164,7 +164,7 @@ Council:
   name: Annie Thébaud Mony
   role: Directrice de recherche honoraire INSERM
 - 
-  name: Romain Figuiere
+  name: Romain Figuière
   role: >
     Post-doctorant à l’Université de
     Stockholm
@@ -249,7 +249,7 @@ Newsletter-mention:
 
 ----
 
-Metatitle: 
+Metatitle: Projet NK • Riposte citoyenne contre la pollution chimique
 
 ----
 
@@ -257,7 +257,7 @@ Metatemplate:
 
 ----
 
-Usetitletemplate: true
+Usetitletemplate: false
 
 ----
 
@@ -269,7 +269,7 @@ Ogtemplate:
 
 ----
 
-Useogtemplate: true
+Useogtemplate: false
 
 ----
 

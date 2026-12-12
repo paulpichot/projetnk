@@ -3,65 +3,56 @@
 namespace Kirby\Cms;
 
 use Closure;
+use Exception;
 use Kirby\Exception\InvalidArgumentException;
 use Kirby\Toolkit\Collection as BaseCollection;
 use Kirby\Toolkit\Str;
 use Kirby\Uuid\Uuid;
+use Throwable;
 
 /**
  * The Collection class serves as foundation
  * for the Pages, Files, Users and Structure
  * classes. It handles object validation and sets
  * the parent collection property for each object.
- * The `getAttribute` method is also adjusted to
- * handle values from Field objects correctly, so
- * those can be used in filters as well.
  *
- * @package   Kirby Cms
- * @author    Bastian Allgeier <bastian@getkirby.com>
- * @link      https://getkirby.com
  * @copyright Bastian Allgeier
  * @license   https://getkirby.com/license
+ *
+ * @template TValue
+ * @extends BaseCollection<TValue>
  */
 class Collection extends BaseCollection
 {
 	use HasMethods;
 
 	/**
-	 * Stores the parent object, which is needed
-	 * in some collections to get the finder methods right.
-	 *
-	 * @var object
+	 * @var Pagination|null
 	 */
-	protected $parent;
+	protected $pagination;
 
 	/**
-	 * Magic getter function
+	 * Creates a new Collection with the given objects
 	 *
-	 * @param string $key
-	 * @param mixed $arguments
-	 * @return mixed
+	 * @param iterable<TValue> $objects
+	 * @param $parent Stores the parent object,
+	 *               which is needed in some collections
+	 *               to get the finder methods right
 	 */
+	public function __construct(
+		iterable $objects = [],
+		protected object|null $parent = null
+	) {
+		foreach ($objects as $object) {
+			$this->add($object);
+		}
+	}
+
 	public function __call(string $key, $arguments)
 	{
 		// collection methods
 		if ($this->hasMethod($key) === true) {
 			return $this->callMethod($key, $arguments);
-		}
-	}
-
-	/**
-	 * Creates a new Collection with the given objects
-	 *
-	 * @param array $objects
-	 * @param object|null $parent
-	 */
-	public function __construct($objects = [], $parent = null)
-	{
-		$this->parent = $parent;
-
-		foreach ($objects as $object) {
-			$this->add($object);
 		}
 	}
 
@@ -72,7 +63,7 @@ class Collection extends BaseCollection
 	 * child classes can override it again to add validation
 	 * and custom behavior depending on the object type
 	 *
-	 * @param object $object
+	 * @param TValue $object
 	 */
 	public function __set(string $id, $object): void
 	{
@@ -84,7 +75,7 @@ class Collection extends BaseCollection
 	 * override from the Toolkit Collection is needed to
 	 * make the CMS collections case-sensitive
 	 */
-	public function __unset($id)
+	public function __unset(string $id)
 	{
 		unset($this->data[$id]);
 	}
@@ -94,12 +85,13 @@ class Collection extends BaseCollection
 	 * an entire second collection to the
 	 * current collection
 	 *
-	 * @param mixed $object
+	 * @param Collection<TValue>|TValue $object
+	 * @return $this
 	 */
-	public function add($object)
+	public function add($object): static
 	{
 		if ($object instanceof self) {
-			$this->data = array_merge($this->data, $object->data);
+			$this->data = [...$this->data, ...$object->data];
 		} elseif (
 			is_object($object) === true &&
 			method_exists($object, 'id') === true
@@ -115,23 +107,32 @@ class Collection extends BaseCollection
 	/**
 	 * Appends an element to the data array
 	 *
-	 * @param mixed ...$args
-	 * @param mixed $key Optional collection key, will be determined from the item if not given
-	 * @param mixed $item
-	 * @return \Kirby\Cms\Collection
+	 * ```php
+	 * $collection->append($object);
+	 * $collection->append('key', $object);
+	 * ```
+	 *
+	 * @param string|TValue ...$args
+	 * @return $this
 	 */
-	public function append(...$args)
+	public function append(...$args): static
 	{
-		if (count($args) === 1) {
-			// try to determine the key from the provided item
-			if (
-				is_object($args[0]) === true &&
-				is_callable([$args[0], 'id']) === true
-			) {
-				return parent::append($args[0]->id(), $args[0]);
+		// try to determine the key from the provided item
+		if (
+			count($args) === 1 &&
+			is_object($args[0]) === true &&
+			is_callable([$args[0], 'id']) === true
+		) {
+			try {
+				$id = $args[0]->id();
+			} catch (Throwable) {
+				// is_callable might be true when the object implements
+				// the magic __call method, but __call can still throw
+				// an exception
+				return parent::append($args[0]);
 			}
 
-			return parent::append($args[0]);
+			return parent::append($id, $args[0]);
 		}
 
 		return parent::append(...$args);
@@ -140,8 +141,7 @@ class Collection extends BaseCollection
 	/**
 	 * Find a single element by an attribute and its value
 	 *
-	 * @param mixed $value
-	 * @return mixed|null
+	 * @return TValue|null
 	 */
 	public function findBy(string $attribute, $value)
 	{
@@ -159,21 +159,26 @@ class Collection extends BaseCollection
 	 * with an item for each group and a collection for each group.
 	 *
 	 * @param string|Closure $field
-	 * @param bool $caseInsensitive Ignore upper/lowercase for group names
-	 * @return \Kirby\Cms\Collection
-	 * @throws \Kirby\Exception\Exception
+	 * @param $caseInsensitive Ignore upper/lowercase for group names
+	 * @return Collection<static>
+	 * @throws InvalidArgumentException If an item has no value for the `$field` name
+	 * @throws Exception For an invalid `$field` or closure result
 	 */
-	public function group($field, bool $caseInsensitive = true)
-	{
-		if (is_string($field) === true) {
-			$groups = new Collection([], $this->parent());
+	public function group(
+		$field,
+		bool $caseInsensitive = true
+	): self {
+		$groups = new self(parent: $this->parent());
 
-			foreach ($this->data as $key => $item) {
+		if (is_string($field) === true) {
+			foreach ($this as $key => $item) {
 				$value = $this->getAttribute($item, $field);
 
 				// make sure that there's always a proper value to group by
-				if (!$value) {
-					throw new InvalidArgumentException('Invalid grouping value for key: ' . $key);
+				if ($value === null || $value === false || $value === []) {
+					throw new InvalidArgumentException(
+						message: 'Invalid grouping value for key: ' . $key
+					);
 				}
 
 				$value = (string)$value;
@@ -195,14 +200,17 @@ class Collection extends BaseCollection
 			return $groups;
 		}
 
-		return parent::group($field, $caseInsensitive);
+		// use the parent method but unwrap the Toolkit collection
+		// and rewrap it as a Cms\Collection instance
+		$groups->data = parent::group($field, $caseInsensitive)->data;
+		return $groups;
 	}
 
 	/**
 	 * Checks if the given object or id
 	 * is in the collection
 	 *
-	 * @param string|object $key
+	 * @param string|TValue $key
 	 */
 	public function has($key): bool
 	{
@@ -218,7 +226,7 @@ class Collection extends BaseCollection
 	 * The method will automatically detect objects
 	 * or ids and then search accordingly.
 	 *
-	 * @param string|object $needle
+	 * @param string|TValue $needle
 	 */
 	public function indexOf($needle): int|false
 	{
@@ -232,10 +240,10 @@ class Collection extends BaseCollection
 	/**
 	 * Returns a Collection without the given element(s)
 	 *
-	 * @param mixed ...$keys any number of keys, passed as individual arguments
-	 * @return \Kirby\Cms\Collection
+	 * @param ...$keys Any number of keys, objects or collections,
+	 *                as individual arguments or in arrays
 	 */
-	public function not(...$keys)
+	public function not(string|array|object ...$keys): static
 	{
 		$collection = $this->clone();
 
@@ -246,11 +254,12 @@ class Collection extends BaseCollection
 
 			if ($key instanceof BaseCollection) {
 				$collection = $collection->not(...$key->keys());
-			} elseif (is_object($key) === true) {
-				$key = $key->id();
+				continue;
 			}
 
-			unset($collection->{$key});
+			// `unset($collection->{$key})` would remove a property
+			// instead of the element for keys like `data`
+			$collection->remove($key);
 		}
 
 		return $collection;
@@ -259,10 +268,9 @@ class Collection extends BaseCollection
 	/**
 	 * Add pagination and return a sliced set of data.
 	 *
-	 * @param mixed ...$arguments
 	 * @return $this|static
 	 */
-	public function paginate(...$arguments)
+	public function paginate(...$arguments): static
 	{
 		$this->pagination = Pagination::for($this, ...$arguments);
 
@@ -274,11 +282,9 @@ class Collection extends BaseCollection
 	}
 
 	/**
-	 * Get the pagination object
-	 *
-	 * @return \Kirby\Cms\Pagination|null
+	 * Get the previously added pagination object
 	 */
-	public function pagination()
+	public function pagination(): Pagination|null
 	{
 		return $this->pagination;
 	}
@@ -286,7 +292,7 @@ class Collection extends BaseCollection
 	/**
 	 * Returns the parent model
 	 */
-	public function parent()
+	public function parent(): object|null
 	{
 		return $this->parent;
 	}
@@ -294,12 +300,15 @@ class Collection extends BaseCollection
 	/**
 	 * Prepends an element to the data array
 	 *
-	 * @param mixed ...$args
-	 * @param mixed $key Optional collection key, will be determined from the item if not given
-	 * @param mixed $item
-	 * @return \Kirby\Cms\Collection
+	 * ```php
+	 * $collection->prepend($object);
+	 * $collection->prepend('key', $object);
+	 * ```
+	 *
+	 * @param string|TValue ...$args
+	 * @return $this
 	 */
-	public function prepend(...$args)
+	public function prepend(...$args): static
 	{
 		if (count($args) === 1) {
 			// try to determine the key from the provided item
@@ -320,10 +329,8 @@ class Collection extends BaseCollection
 	 * Runs a combination of filter, sort, not,
 	 * offset, limit, search and paginate on the collection.
 	 * Any part of the query is optional.
-	 *
-	 * @return static
 	 */
-	public function query(array $arguments = [])
+	public function query(array $arguments = []): static
 	{
 		$paginate = $arguments['paginate'] ?? null;
 		$search   = $arguments['search'] ?? null;
@@ -333,11 +340,13 @@ class Collection extends BaseCollection
 		$result = parent::query($arguments);
 
 		if (empty($search) === false) {
-			if (is_array($search) === true) {
-				$result = $result->search($search['query'] ?? null, $search['options'] ?? []);
-			} else {
-				$result = $result->search($search);
-			}
+			$result = match (true) {
+				is_array($search) => $result->search(
+					$search['query'] ?? null,
+					$search['options'] ?? []
+				),
+				default => $result->search($search)
+			};
 		}
 
 		if (empty($paginate) === false) {
@@ -350,9 +359,10 @@ class Collection extends BaseCollection
 	/**
 	 * Removes an object
 	 *
-	 * @param mixed $key the name of the key
+	 * @param string|TValue $key Key or object to remove
+	 * @return $this
 	 */
-	public function remove($key)
+	public function remove(string|object $key): static
 	{
 		if (is_object($key) === true) {
 			$key = $key->id();
@@ -378,6 +388,24 @@ class Collection extends BaseCollection
 	 */
 	public function toArray(Closure|null $map = null): array
 	{
-		return parent::toArray($map ?? fn ($object) => $object->toArray());
+		return parent::toArray(
+			$map ?? fn ($object) => $object->toArray()
+		);
+	}
+
+	/**
+	 * Updates an object in the collection
+	 *
+	 * @param string|TValue $key Key or object to update
+	 * @param TValue|null $object New object for the key
+	 * @return $this
+	 */
+	public function update(string|object $key, $object = null): static
+	{
+		if (is_object($key) === true) {
+			return $this->update($key->id(), $key);
+		}
+
+		return $this->set($key, $object);
 	}
 }

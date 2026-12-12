@@ -8,9 +8,6 @@ use Throwable;
 /**
  * Simple PHP template engine
  *
- * @package   Kirby Toolkit
- * @author    Bastian Allgeier <bastian@getkirby.com>
- * @link      https://getkirby.com
  * @copyright Bastian Allgeier
  * @license   https://opensource.org/licenses/MIT
  */
@@ -31,7 +28,6 @@ class Tpl
 
 		ob_start();
 
-		$exception = null;
 		try {
 			F::load($file, null, $data);
 		} catch (Throwable $e) {
@@ -41,8 +37,12 @@ class Tpl
 		$content = ob_get_contents();
 		ob_end_clean();
 
-		if ($exception !== null) {
+		if (isset($exception) === true) {
 			throw $exception;
+		}
+
+		if ($content === false) {
+			return ''; // @codeCoverageIgnore
 		}
 
 		return $content;

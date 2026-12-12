@@ -1,4 +1,5 @@
 <?php snippet('head') ?>
+    <?php snippet('components/campaign-bar') ?>
     <header class="header relative z-2 max-lg:in-[.is-menu-open]:sticky max-lg:in-[.is-menu-open]:top-0" role="banner">
         <div class="wrapper-wide flex flex-wrap items-center justify-between gap-4 py-3.5 lg:py-[2.1875rem]">
             <a class="header__logo block w-32 *:block *:h-auto *:w-full max-lg:relative max-lg:z-1 lg:w-[11.9375rem] lg:motion-safe:in-[.intro]:invisible" href="<?= $site->url() ?>" aria-label="<?= $site->title()->esc() ?>">

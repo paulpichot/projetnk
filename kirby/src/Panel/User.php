@@ -3,133 +3,31 @@
 namespace Kirby\Panel;
 
 use Kirby\Cms\File as CmsFile;
-use Kirby\Cms\ModelWithContent;
 use Kirby\Cms\Translation;
 use Kirby\Cms\Url;
 use Kirby\Filesystem\Asset;
-use Kirby\Toolkit\I18n;
+use Kirby\Panel\Controller\Dropdown\UserSettingsDropdownController;
+use Kirby\Panel\Controller\View\UserViewController;
+use Kirby\Panel\Ui\Item\UserItem;
 
 /**
  * Provides information about the user model for the Panel
- * @since 3.6.0
  *
- * @package   Kirby Panel
- * @author    Nico Hoffmann <nico@getkirby.com>
- * @link      https://getkirby.com
  * @copyright Bastian Allgeier
  * @license   https://getkirby.com/license
+ * @since     3.6.0
+ *
+ * @extends Model<\Kirby\Cms\User>
  */
 class User extends Model
 {
 	/**
-	 * @var \Kirby\Cms\User
-	 */
-	protected ModelWithContent $model;
-
-	/**
-	 * Breadcrumb array
-	 */
-	public function breadcrumb(): array
-	{
-		return [
-			[
-				'label' => $this->model->username(),
-				'link'  => $this->url(true),
-			]
-		];
-	}
-
-	/**
 	 * Provides options for the user dropdown
+	 * @deprecated 6.0.0 Use `Kirby\Panel\Controller\Dropdown\FileSettingsDropdownController` instead
 	 */
-	public function dropdown(array $options = []): array
+	public function dropdown(): array
 	{
-		$account     = $this->model->isLoggedIn();
-		$i18nPrefix  = $account ? 'account' : 'user';
-		$permissions = $this->options(['preview']);
-		$url         = $this->url(true);
-		$result      = [];
-
-		$result[] = [
-			'dialog'   => $url . '/changeName',
-			'icon'     => 'title',
-			'text'     => I18n::translate($i18nPrefix . '.changeName'),
-			'disabled' => $this->isDisabledDropdownOption('changeName', $options, $permissions)
-		];
-
-		$result[] = '-';
-
-		$result[] = [
-			'dialog'   => $url . '/changeEmail',
-			'icon'     => 'email',
-			'text'     => I18n::translate('user.changeEmail'),
-			'disabled' => $this->isDisabledDropdownOption('changeEmail', $options, $permissions)
-		];
-
-		$result[] = [
-			'dialog'   => $url . '/changeRole',
-			'icon'     => 'bolt',
-			'text'     => I18n::translate('user.changeRole'),
-			'disabled' => $this->isDisabledDropdownOption('changeRole', $options, $permissions) || $this->model->roles()->count() < 2
-		];
-
-		$result[] = [
-			'dialog'   => $url . '/changeLanguage',
-			'icon'     => 'translate',
-			'text'     => I18n::translate('user.changeLanguage'),
-			'disabled' => $this->isDisabledDropdownOption('changeLanguage', $options, $permissions)
-		];
-
-		$result[] = '-';
-
-		$result[] = [
-			'dialog'   => $url . '/changePassword',
-			'icon'     => 'key',
-			'text'     => I18n::translate('user.changePassword'),
-			'disabled' => $this->isDisabledDropdownOption('changePassword', $options, $permissions)
-		];
-
-		if ($this->model->kirby()->system()->is2FAWithTOTP() === true) {
-			if ($account || $this->model->kirby()->user()->isAdmin()) {
-				if ($this->model->secret('totp') !== null) {
-					$result[] = [
-						'dialog'   => $url . '/totp/disable',
-						'icon'     => 'qr-code',
-						'text'     => I18n::translate('login.totp.disable.option'),
-					];
-				} elseif ($account) {
-					$result[] = [
-						'dialog'   => $url . '/totp/enable',
-						'icon'     => 'qr-code',
-						'text'     => I18n::translate('login.totp.enable.option')
-					];
-				}
-			}
-		}
-
-		$result[] = '-';
-
-		$result[] = [
-			'dialog'   => $url . '/delete',
-			'icon'     => 'trash',
-			'text'     => I18n::translate($i18nPrefix . '.delete'),
-			'disabled' => $this->isDisabledDropdownOption('delete', $options, $permissions)
-		];
-
-		return $result;
-	}
-
-	/**
-	 * Returns the setup for a dropdown option
-	 * which is used in the changes dropdown
-	 * for example.
-	 */
-	public function dropdownOption(): array
-	{
-		return [
-			'icon' => 'user',
-			'text' => $this->model->username(),
-		] + parent::dropdownOption();
+		return (new UserSettingsDropdownController($this->model))->load();
 	}
 
 	public function home(): string|null
@@ -139,7 +37,7 @@ class User extends Model
 			return Url::to($url);
 		}
 
-		return Panel::url('site');
+		return $this->model->kirby()->panel()->url('site');
 	}
 
 	/**
@@ -147,16 +45,16 @@ class User extends Model
 	 */
 	protected function imageDefaults(): array
 	{
-		return array_merge(parent::imageDefaults(), [
+		return [
+			...parent::imageDefaults(),
 			'back'  => 'black',
 			'icon'  => 'user',
 			'ratio' => '1/1',
-		]);
+		];
 	}
 
 	/**
 	 * Returns the image file object based on provided query
-	 * @internal
 	 */
 	protected function imageSource(
 		string|null $query = null
@@ -166,6 +64,20 @@ class User extends Model
 		}
 
 		return parent::imageSource($query);
+	}
+
+	/**
+	 * Returns the minimal data to represent a user in the UI
+	 * (e.g. used for the `k-user-info` component)
+	 * @since 6.0.0
+	 */
+	public function info(): array
+	{
+		return [
+			'avatar' => $this->model->avatar()?->url(),
+			'email'  => $this->model->email(),
+			'name'   => $this->model->name()->value()
+		];
 	}
 
 	/**
@@ -183,69 +95,24 @@ class User extends Model
 
 	/**
 	 * Returns prepared data for the panel user picker
+	 * @deprecated 6.0.0 Use `Kirby\Panel\Controller\Dialog\UserPickerDialogController::item()` instead
 	 */
 	public function pickerData(array $params = []): array
 	{
-		$params['text'] ??= '{{ user.username }}';
-
-		return array_merge(parent::pickerData($params), [
-			'email'    => $this->model->email(),
-			'username' => $this->model->username(),
-		]);
-	}
-
-	/**
-	 * Returns navigation array with
-	 * previous and next user
-	 *
-	 * @internal
-	 */
-	public function prevNext(): array
-	{
-		$user = $this->model;
+		$item = new UserItem(
+			user:   $this->model,
+			image:  $params['image'] ?? null,
+			info:   $params['info'] ?? null,
+			layout: $params['layout'] ?? null,
+			text:   $params['text'] ?? null,
+		);
 
 		return [
-			'next' => fn () => $this->toPrevNextLink($user->next(), 'username'),
-			'prev' => fn () => $this->toPrevNextLink($user->prev(), 'username')
+			...$item->props(),
+			'email'    => $this->model->email(),
+			'sortable' => true,
+			'username' => $this->model->username(),
 		];
-	}
-
-	/**
-	 * Returns the data array for the
-	 * view's component props
-	 *
-	 * @internal
-	 */
-	public function props(): array
-	{
-		$user        = $this->model;
-		$account     = $user->isLoggedIn();
-		$permissions = $this->options();
-
-		return array_merge(
-			parent::props(),
-			$this->prevNext(),
-			[
-				'blueprint'         => $this->model->role()->name(),
-				'canChangeEmail'    => $permissions['changeEmail'],
-				'canChangeLanguage' => $permissions['changeLanguage'],
-				'canChangeName'     => $permissions['changeName'],
-				'canChangeRole'     => $this->model->roles()->count() > 1,
-				'model' => [
-					'account'  => $account,
-					'avatar'   => $user->avatar()?->url(),
-					'content'  => $this->content(),
-					'email'    => $user->email(),
-					'id'       => $user->id(),
-					'language' => $this->translation()->name(),
-					'link'     => $this->url(true),
-					'name'     => $user->name()->toString(),
-					'role'     => $user->role()->title(),
-					'username' => $user->username(),
-					'uuid'     => fn () => $user->uuid()?->toString()
-				]
-			]
-		);
 	}
 
 	/**
@@ -260,18 +127,10 @@ class User extends Model
 	}
 
 	/**
-	 * Returns the data array for
-	 * this model's Panel view
-	 *
-	 * @internal
+	 * @codeCoverageIgnore
 	 */
-	public function view(): array
+	protected function viewController(): UserViewController
 	{
-		return [
-			'breadcrumb' => $this->breadcrumb(),
-			'component'  => 'k-user-view',
-			'props'      => $this->props(),
-			'title'      => $this->model->username(),
-		];
+		return new UserViewController($this->model);
 	}
 }

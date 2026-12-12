@@ -9,34 +9,39 @@ use Kirby\Cms\File;
 use Kirby\Cms\Page;
 use Kirby\Cms\Site;
 use Kirby\Cms\User;
+use Kirby\Cms\Users;
+use Kirby\Exception\BadMethodCallException;
+use Kirby\Exception\InvalidArgumentException;
 use Kirby\Image\QrCode;
+use Kirby\Query\AST\Node;
+use Kirby\Query\Runners\DefaultRunner;
+use Kirby\Query\Runners\Runner;
 use Kirby\Toolkit\I18n;
 
 /**
- * The Query class can be used to query arrays and objects,
- * including their methods with a very simple string-based syntax.
+ * The Query class can be used to run expressions on arrays and objects,
+ * including their methods with a very simple string-based syntax
  *
- * Namespace structure - what handles what:
- * - Query			Main interface, direct entries
- * - Expression		Simple comparisons (`a ? b :c`)
- * - Segments		Chain of method calls (`site.find('notes').url`)
- * - Segment		Single method call (`find('notes')`)
- * - Arguments		Method call parameters (`'template', '!=', 'note'`)
- * - Argument		Single parameter, resolving into actual types
- *
- * @package   Kirby Query
- * @author    Bastian Allgeier <bastian@getkirby.com>,
- * 			  Nico Hoffmann <nico@getkirby.com>
- * @link      https://getkirby.com
  * @copyright Bastian Allgeier
  * @license   https://opensource.org/licenses/MIT
  */
 class Query
 {
 	/**
-	 * Default data entries
+	 * Parsed queries, keyed by query string
+	 *
+	 * @var array<string, Node>
+	 */
+	public static array $cache = [];
+
+	/**
+	 * Global functions that can be used in queries
+	 *
+	 * @var array<string, Closure>
 	 */
 	public static array $entries = [];
+
+	public Runner $runner;
 
 	/**
 	 * Creates a new Query object
@@ -47,6 +52,16 @@ class Query
 		if ($query !== null) {
 			$this->query = trim($query);
 		}
+
+		$runner = App::instance()->option('query.runner', DefaultRunner::class);
+
+		if (is_subclass_of($runner, Runner::class) === false) {
+			throw new InvalidArgumentException(
+				message: 'Query runner "' . $runner . '" must extend ' . Runner::class
+			);
+		}
+
+		$this->runner = $runner::for($this);
 	}
 
 	/**
@@ -70,35 +85,16 @@ class Query
 	 * Returns the query result if anything
 	 * can be found, otherwise returns null
 	 *
-	 * @throws \Kirby\Exception\BadMethodCallException If an invalid method is accessed by the query
+	 * @throws BadMethodCallException If an invalid method is accessed by the query
+	 * @throws InvalidArgumentException If an invalid query runner is set in the config option
 	 */
 	public function resolve(array|object $data = []): mixed
 	{
-		if (empty($this->query) === true) {
+		if ($this->query === null || $this->query === '') {
 			return $data;
 		}
 
-		// merge data with default entries
-		if (is_array($data) === true) {
-			$data = array_merge(static::$entries, $data);
-		}
-
-		// direct data array access via key
-		if (
-			is_array($data) === true &&
-			array_key_exists($this->query, $data) === true
-		) {
-			$value = $data[$this->query];
-
-			if ($value instanceof Closure) {
-				$value = $value();
-			}
-
-			return $value;
-		}
-
-		// loop through all segments to resolve query
-		return Expression::factory($this->query, $this)->resolve($data);
+		return $this->runner->run($this->query, (array)$data);
 	}
 }
 
@@ -134,9 +130,14 @@ Query::$entries['t'] = function (
 	string|array|null $fallback = null,
 	string|null $locale = null
 ): string|null {
-	return I18n::translate($key, $fallback, $locale);
+	$result = I18n::translate($key, $fallback, $locale);
+	return is_string($result) === true ? $result : null;
 };
 
 Query::$entries['user'] = function (string|null $id = null): User|null {
 	return App::instance()->user($id);
+};
+
+Query::$entries['users'] = function (): Users {
+	return App::instance()->users();
 };

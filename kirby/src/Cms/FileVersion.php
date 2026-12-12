@@ -2,14 +2,13 @@
 
 namespace Kirby\Cms;
 
+use Kirby\Filesystem\Asset;
+use Kirby\Filesystem\F;
 use Kirby\Filesystem\IsFile;
 
 /**
  * FileVersion
  *
- * @package   Kirby Cms
- * @author    Bastian Allgeier <bastian@getkirby.com>
- * @link      https://getkirby.com
  * @copyright Bastian Allgeier
  * @license   https://getkirby.com/license
  */
@@ -18,7 +17,7 @@ class FileVersion
 	use IsFile;
 
 	protected array $modifications;
-	protected $original;
+	protected File|Asset $original;
 
 	public function __construct(array $props)
 	{
@@ -52,6 +51,8 @@ class FileVersion
 		if ($this->original() instanceof File) {
 			return $this->original()->content()->get($method);
 		}
+
+		return null;
 	}
 
 	/**
@@ -99,19 +100,22 @@ class FileVersion
 			$this->root(),
 			$this->modifications()
 		);
+
+		// like `Media::thumb()`, as the job is done
+		F::remove(dirname($this->root()) . '/.jobs/' . basename($this->root()) . '.json');
+
 		return $this;
 	}
-
 
 	/**
 	 * Converts the object to an array
 	 */
 	public function toArray(): array
 	{
-		$array = array_merge(
-			$this->asset()->toArray(),
-			['modifications' => $this->modifications()]
-		);
+		$array = [
+			...$this->asset()->toArray(),
+			'modifications' => $this->modifications()
+		];
 
 		ksort($array);
 

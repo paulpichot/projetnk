@@ -22,11 +22,11 @@ Nous collectons uniquement les données que vous nous transmettez : nom, prénom
 
 ## Finalités
 
-Vos données servent à : traiter vos dons et émettre vos reçus fiscaux ; vous envoyer notre newsletter si vous y êtes inscrit·e ; répondre à vos messages ; mesurer l’audience du site de façon anonyme.
+Vos données servent à : traiter vos dons et émettre vos reçus fiscaux ; vous envoyer notre newsletter si vous y êtes inscrit·e ; répondre à vos messages.
 
 ## Base légale
 
-Les traitements reposent sur votre consentement (newsletter, cookies de mesure d’audience), sur l’exécution de votre don, et sur nos obligations légales (conservation comptable des reçus fiscaux).
+Les traitements reposent sur votre consentement (newsletter), sur l’exécution de votre don, et sur nos obligations légales (conservation comptable des reçus fiscaux).
 
 ## Durée de conservation
 
@@ -35,6 +35,10 @@ Données de donateur·rices : 6 ans à compter du dernier don. Newsletter : jusq
 ## Destinataires
 
 Vos données sont destinées exclusivement à l’équipe de Projet NK et à nos prestataires techniques (paiement, envoi d’e-mails, hébergement), liés par des engagements de confidentialité. Elles ne sont jamais vendues ni cédées.
+
+## Cookies
+
+Le site ne dépose aucun cookie de suivi ni de mesure d’audience. Le formulaire de don (RGive) et les vidéos (Vimeo, YouTube) sont des services tiers qui peuvent déposer leurs propres cookies.
 
 ## Vos droits
 

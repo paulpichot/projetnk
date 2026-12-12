@@ -3,15 +3,12 @@
 namespace Kirby\Parsley;
 
 /**
- * Block schema definition
+ * Schema definition how to parse
+ * the HTML document into blocks
  *
- * @since 3.5.0
- *
- * @package   Kirby Parsley
- * @author    Bastian Allgeier <bastian@getkirby.com>,
- * @link      https://getkirby.com
  * @copyright Bastian Allgeier
  * @license   https://getkirby.com/license
+ * @since     3.5.0
  */
 class Schema
 {
@@ -27,6 +24,8 @@ class Schema
 	/**
 	 * Returns a list of allowed inline marks
 	 * and their parsing rules
+	 *
+	 * @return list<array>
 	 */
 	public function marks(): array
 	{
@@ -36,6 +35,8 @@ class Schema
 	/**
 	 * Returns a list of allowed nodes and
 	 * their parsing rules
+	 *
+	 * @return list<array>
 	 */
 	public function nodes(): array
 	{
@@ -45,6 +46,8 @@ class Schema
 	/**
 	 * Returns a list of all elements that should be
 	 * skipped and not be parsed at all
+	 *
+	 * @return list<string>
 	 */
 	public function skip(): array
 	{

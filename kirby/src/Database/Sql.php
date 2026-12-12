@@ -3,15 +3,11 @@
 namespace Kirby\Database;
 
 use Kirby\Exception\InvalidArgumentException;
-use Kirby\Toolkit\A;
 use Kirby\Toolkit\Str;
 
 /**
  * SQL Query builder
  *
- * @package   Kirby Database
- * @author    Bastian Allgeier <bastian@getkirby.com>
- * @link      https://getkirby.com
  * @copyright Bastian Allgeier
  * @license   https://opensource.org/licenses/MIT
  */
@@ -19,35 +15,33 @@ abstract class Sql
 {
 	/**
 	 * List of literals which should not be escaped in queries
+	 *
+	 * @var list<string|null>
 	 */
 	public static array $literals = ['NOW()', null];
 
 	/**
-	 * The parent database connection
-	 */
-	protected Database $database;
-
-	/**
 	 * List of used bindings; used to avoid
 	 * duplicate binding names
+	 *
+	 * @var list<string>
 	 */
 	protected array $bindings = [];
 
 	/**
-	 * Constructor
 	 * @codeCoverageIgnore
 	 */
-	public function __construct(Database $database)
-	{
-		$this->database = $database;
+	public function __construct(
+		protected Database $database
+	) {
 	}
 
 	/**
 	 * Returns a randomly generated binding name
 	 *
-	 * @param string $label String that only contains alphanumeric chars and
-	 *                      underscores to use as a human-readable identifier
-	 * @return string Binding name that is guaranteed to be unique for this connection
+	 * @param $label String that only contains alphanumeric chars and
+	 *              underscores to use as a human-readable identifier
+	 * @return non-empty-string Binding name that is guaranteed to be unique for this connection
 	 */
 	public function bindingName(string $label): string
 	{
@@ -60,7 +54,7 @@ abstract class Sql
 		// generate random bindings until the name is unique
 		do {
 			$binding = ':' . $label . '_' . Str::random(8, 'alphaNum');
-		} while (in_array($binding, $this->bindings) === true);
+		} while (in_array($binding, $this->bindings, true) === true);
 
 		// cache the generated binding name for future invocations
 		$this->bindings[] = $binding;
@@ -68,19 +62,11 @@ abstract class Sql
 	}
 
 	/**
-	 * Returns a query to list the columns of a specified table;
-	 * the query needs to return rows with a column `name`
-	 *
-	 * @param string $table Table name
-	 */
-	abstract public function columns(string $table): array;
-
-	/**
 	 * Returns a query snippet for a column default value
 	 *
-	 * @param string $name Column name
-	 * @param array $column Column definition array with an optional `default` key
-	 * @return array Array with a `query` string and a `bindings` array
+	 * @param $name Column name
+	 * @param $column Column definition array with an optional `default` key
+	 * @return array{query: string|null, bindings: array<string, mixed>}
 	 */
 	public function columnDefault(string $name, array $column): array
 	{
@@ -104,19 +90,25 @@ abstract class Sql
 	/**
 	 * Returns the cleaned identifier based on the table and column name
 	 *
-	 * @param string $table Table name
-	 * @param string $column Column name
-	 * @param bool $enforceQualified If true, a qualified identifier is returned in all cases
+	 * @param $enforceQualified If true, a qualified identifier is returned in all cases
 	 * @return string|null Identifier or null if the table or column is invalid
 	 */
-	public function columnName(string $table, string $column, bool $enforceQualified = false): string|null
-	{
-		// ensure we have clean $table and $column values without qualified identifiers
+	public function columnName(
+		string $table,
+		string $column,
+		bool $enforceQualified = false
+	): string|null {
+		// ensure we have clean $table and $column values
+		// without qualified identifiers
 		[$table, $column] = $this->splitIdentifier($table, $column);
 
 		// combine the identifiers again
 		if ($this->database->validateColumn($table, $column) === true) {
-			return $this->combineIdentifier($table, $column, $enforceQualified !== true);
+			return $this->combineIdentifier(
+				$table,
+				$column,
+				$enforceQualified !== true
+			);
 		}
 
 		// the table or column does not exist
@@ -124,9 +116,19 @@ abstract class Sql
 	}
 
 	/**
+	 * Returns a query to list the columns of a specified table;
+	 * the query needs to return rows with a column `name`
+	 *
+	 * @return array{query: string, bindings: array}
+	 */
+	abstract public function columns(string $table): array;
+
+	/**
 	 * Abstracted column types to simplify table
 	 * creation for multiple database drivers
 	 * @codeCoverageIgnore
+	 *
+	 * @return array<string, string>
 	 */
 	public function columnTypes(): array
 	{
@@ -145,44 +147,53 @@ abstract class Sql
 	/**
 	 * Combines an identifier (table and column)
 	 *
-	 * @param $values bool Whether the identifier is going to be used for a VALUES clause;
+	 * @param $values Whether the identifier is going to be used for a VALUES clause;
 	 *               only relevant for SQLite
 	 */
-	public function combineIdentifier(string $table, string $column, bool $values = false): string
-	{
+	public function combineIdentifier(
+		string $table,
+		string $column,
+		bool $values = false
+	): string {
 		return $this->quoteIdentifier($table) . '.' . $this->quoteIdentifier($column);
 	}
 
 	/**
 	 * Creates the CREATE TABLE syntax for a single column
 	 *
-	 * @param string $name Column name
-	 * @param array $column Column definition array; valid keys:
-	 *                      - `type` (required): Column template to use
-	 *                      - `unsigned`: Whether an int column is signed or unsigned (boolean)
-	 *                      - `size`: The size of varchar (int)
-	 *                      - `precision`: The precision of a decimal type
-	 *                      - `decimalPlaces`: The number of decimal places for a decimal type
-	 *                      - `null`: Whether the column may be NULL (boolean)
-	 *                      - `key`: Index this column is part of; special values `'primary'` for PRIMARY KEY and `true` for automatic naming
-	 *                      - `unique`: Whether the index (or if not set the column itself) has a UNIQUE constraint
-	 *                      - `default`: Default value of this column
-	 * @return array Array with `query` and `key` strings, a `unique` boolean and a `bindings` array
-	 * @throws \Kirby\Exception\InvalidArgumentException if no column type is given or the column type is not supported.
+	 * @param $name Column name
+	 * @param $column Column definition array; valid keys:
+	 *               - `type` (required): Column template to use
+	 *               - `unsigned`: Whether an int column is signed or unsigned (boolean)
+	 *               - `size`: The size of varchar (int)
+	 *               - `precision`: The precision of a decimal type
+	 *               - `decimalPlaces`: The number of decimal places for a decimal type
+	 *               - `null`: Whether the column may be NULL (boolean)
+	 *               - `key`: Index this column is part of; special values `'primary'` for PRIMARY KEY and `true` for automatic naming
+	 *               - `unique`: Whether the index (or if not set the column itself) has a UNIQUE constraint
+	 *               - `default`: Default value of this column
+	 * @return array{query: string, bindings: array<string, mixed>, key: string|null, unique: bool}
+	 * @throws InvalidArgumentException if no column type is given or the column type is not supported.
 	 */
 	public function createColumn(string $name, array $column): array
 	{
 		// column type
 		if (isset($column['type']) === false) {
-			throw new InvalidArgumentException('No column type given for column ' . $name);
+			throw new InvalidArgumentException(
+				message: 'No column type given for column ' . $name
+			);
 		}
+
 		$template = $this->columnTypes()[$column['type']] ?? null;
+
 		if (!$template) {
-			throw new InvalidArgumentException('Unsupported column type: ' . $column['type']);
+			throw new InvalidArgumentException(
+				message: 'Unsupported column type: ' . $column['type']
+			);
 		}
 
 		// null option
-		if (A::get($column, 'null') === false) {
+		if (($column['null'] ?? null) === false) {
 			$null = 'NOT NULL';
 		} else {
 			$null = 'NULL';
@@ -198,7 +209,10 @@ abstract class Sql
 		}
 
 		// unsigned (defaults to true for backwards compatibility)
-		if (isset($column['unsigned']) === true && $column['unsigned'] === false) {
+		if (
+			isset($column['unsigned']) === true &&
+			$column['unsigned'] === false
+		) {
 			$unsigned = '';
 		} else {
 			$unsigned = 'UNSIGNED';
@@ -207,7 +221,11 @@ abstract class Sql
 		// unique
 		$uniqueKey = false;
 		$uniqueColumn = null;
-		if (isset($column['unique']) === true && $column['unique'] === true) {
+
+		if (
+			isset($column['unique']) === true &&
+			$column['unique'] === true
+		) {
 			if (isset($column['key']) === true) {
 				// this column is part of an index, make that unique
 				$uniqueKey = true;
@@ -217,8 +235,7 @@ abstract class Sql
 			}
 		}
 
-		// default value
-		$columnDefault = $this->columnDefault($name, $column);
+		$default = $this->columnDefault($name, $column);
 
 		$query = trim(Str::template($template, [
 			'name'           => $this->quoteIdentifier($name),
@@ -227,23 +244,57 @@ abstract class Sql
 			'precision'      => $column['precision'] ?? 14,
 			'decimalPlaces'  => $column['decimalPlaces'] ?? 4,
 			'null'           => $null,
-			'default'        => $columnDefault['query'],
+			'default'        => $default['query'],
 			'unique'         => $uniqueColumn
 		], ['fallback'  => '']));
 
 		return [
 			'query'    => $query,
-			'bindings' => $columnDefault['bindings'],
+			'bindings' => $default['bindings'],
 			'key'      => $column['key'] ?? null,
 			'unique'   => $uniqueKey
 		];
 	}
 
 	/**
+	 * Creates a CREATE TABLE query
+	 *
+	 * @param $columns Array of column definition arrays, see `Kirby\Database\Sql::createColumn()`
+	 * @return array{query: string, bindings: array<string, mixed>}
+	 */
+	public function createTable(string $table, array $columns = []): array
+	{
+		$inner = $this->createTableInner($columns);
+
+		// add keys
+		foreach ($inner['keys'] as $key => $columns) {
+			// quote each column name and make a list string out of the column names
+			$columns = implode(', ', array_map(
+				fn (string $name) => $this->quoteIdentifier($name),
+				$columns
+			));
+
+			if ($key === 'primary') {
+				$key = 'PRIMARY KEY';
+			} else {
+				$unique = isset($inner['unique'][$key]) ? 'UNIQUE ' : '';
+				$key    = $unique . 'INDEX ' . $this->quoteIdentifier($key);
+			}
+
+			$inner['query'] .= ',' . PHP_EOL . $key . ' (' . $columns . ')';
+		}
+
+		return [
+			'query'    => 'CREATE TABLE ' . $this->quoteIdentifier($table) . ' (' . PHP_EOL . $inner['query'] . PHP_EOL . ')',
+			'bindings' => $inner['bindings']
+		];
+	}
+
+	/**
 	 * Creates the inner query for the columns in a CREATE TABLE query
 	 *
-	 * @param array $columns Array of column definition arrays, see `Kirby\Database\Sql::createColumn()`
-	 * @return array Array with a `query` string and `bindings`, `keys` and `unique` arrays
+	 * @param $columns Array of column definition arrays, see `Kirby\Database\Sql::createColumn()`
+	 * @return array{query: string, bindings: array<string, mixed>, keys: array<string, list<string>>, unique: array<string, true>}
 	 */
 	public function createTableInner(array $columns): array
 	{
@@ -256,7 +307,7 @@ abstract class Sql
 			$sql = $this->createColumn($name, $column);
 
 			// collect query and bindings
-			$query[] = $sql['query'];
+			$query[]   = $sql['query'];
 			$bindings += $sql['bindings'];
 
 			// make a list of keys per key name
@@ -266,6 +317,7 @@ abstract class Sql
 				}
 
 				$keys[$sql['key']][] = $name;
+
 				if ($sql['unique'] === true) {
 					$unique[$sql['key']] = true;
 				}
@@ -281,54 +333,20 @@ abstract class Sql
 	}
 
 	/**
-	 * Creates a CREATE TABLE query
-	 *
-	 * @param string $table Table name
-	 * @param array $columns Array of column definition arrays, see `Kirby\Database\Sql::createColumn()`
-	 * @return array Array with a `query` string and a `bindings` array
-	 */
-	public function createTable(string $table, array $columns = []): array
-	{
-		$inner = $this->createTableInner($columns);
-
-		// add keys
-		foreach ($inner['keys'] as $key => $columns) {
-			// quote each column name and make a list string out of the column names
-			$columns = implode(', ', array_map(
-				fn ($name) => $this->quoteIdentifier($name),
-				$columns
-			));
-
-			if ($key === 'primary') {
-				$key = 'PRIMARY KEY';
-			} else {
-				$unique = isset($inner['unique'][$key]) === true ? 'UNIQUE ' : '';
-				$key = $unique . 'INDEX ' . $this->quoteIdentifier($key);
-			}
-
-			$inner['query'] .= ',' . PHP_EOL . $key . ' (' . $columns . ')';
-		}
-
-		return [
-			'query'    => 'CREATE TABLE ' . $this->quoteIdentifier($table) . ' (' . PHP_EOL . $inner['query'] . PHP_EOL . ')',
-			'bindings' => $inner['bindings']
-		];
-	}
-
-	/**
 	 * Builds a DELETE clause
 	 *
-	 * @param array $params List of parameters for the DELETE clause. See defaults for more info.
+	 * @param $params List of parameters for the DELETE clause. See defaults for more info.
+	 * @return array{query: string, bindings: array}
 	 */
 	public function delete(array $params = []): array
 	{
-		$defaults = [
+		$options = [
 			'table'    => '',
 			'where'    => null,
-			'bindings' => []
+			'bindings' => [],
+			...$params
 		];
 
-		$options  = array_merge($defaults, $params);
 		$bindings = $options['bindings'];
 		$query    = ['DELETE'];
 
@@ -346,6 +364,8 @@ abstract class Sql
 
 	/**
 	 * Creates the sql for dropping a single table
+	 *
+	 * @return array{query: string, bindings: array{}}
 	 */
 	public function dropTable(string $table): array
 	{
@@ -359,16 +379,21 @@ abstract class Sql
 	 * Extends a given query and bindings
 	 * by reference
 	 */
-	public function extend(array &$query, array &$bindings, array $input): void
-	{
+	public function extend(
+		array &$query,
+		array &$bindings,
+		array $input
+	): void {
 		if (empty($input['query']) === false) {
 			$query[]  = $input['query'];
-			$bindings = array_merge($bindings, $input['bindings']);
+			$bindings = [...$bindings, ...$input['bindings']];
 		}
 	}
 
 	/**
 	 * Creates the from syntax
+	 *
+	 * @return array{query: string, bindings: array{}}
 	 */
 	public function from(string $table): array
 	{
@@ -380,6 +405,8 @@ abstract class Sql
 
 	/**
 	 * Creates the group by syntax
+	 *
+	 * @return array{query: string|null, bindings: array{}}
 	 */
 	public function group(string|null $group = null): array
 	{
@@ -395,6 +422,8 @@ abstract class Sql
 
 	/**
 	 * Creates the having syntax
+	 *
+	 * @return array{query: string|null, bindings: array{}}
 	 */
 	public function having(string|null $having = null): array
 	{
@@ -410,16 +439,22 @@ abstract class Sql
 
 	/**
 	 * Creates an insert query
+	 *
+	 * @return array{query: string, bindings: array}
 	 */
 	public function insert(array $params = []): array
 	{
-		$table    = $params['table']  ?? null;
-		$values   = $params['values'] ?? null;
-		$bindings = $params['bindings'];
+		$table    = $params['table']    ?? null;
+		$values   = $params['values']   ?? null;
+		$bindings = $params['bindings'] ?? [];
 		$query    = ['INSERT INTO ' . $this->tableName($table)];
 
 		// add the values
-		$this->extend($query, $bindings, $this->values($table, $values, ', ', false));
+		$this->extend(
+			$query,
+			$bindings,
+			$this->values($table, $values, ', ', false)
+		);
 
 		return [
 			'query'    => $this->query($query),
@@ -430,7 +465,8 @@ abstract class Sql
 	/**
 	 * Creates a join query
 	 *
-	 * @throws \Kirby\Exception\InvalidArgumentException if an invalid join type is given
+	 * @return array{query: string, bindings: array{}}
+	 * @throws InvalidArgumentException if an invalid join type is given
 	 */
 	public function join(string $type, string $table, string $on): array
 	{
@@ -452,8 +488,10 @@ abstract class Sql
 		$type = strtoupper(trim($type));
 
 		// validate join type
-		if (in_array($type, $types) === false) {
-			throw new InvalidArgumentException('Invalid join type ' . $type);
+		if (in_array($type, $types, true) === false) {
+			throw new InvalidArgumentException(
+				message: 'Invalid join type ' . $type
+			);
 		}
 
 		return [
@@ -464,6 +502,8 @@ abstract class Sql
 
 	/**
 	 * Create the syntax for multiple joins
+	 *
+	 * @return array{query: string, bindings: array}
 	 */
 	public function joins(array|null $joins = null): array
 	{
@@ -471,17 +511,27 @@ abstract class Sql
 		$bindings = [];
 
 		foreach ((array)$joins as $join) {
-			$this->extend($query, $bindings, $this->join($join['type'] ?? 'JOIN', $join['table'] ?? null, $join['on'] ?? null));
+			$this->extend(
+				$query,
+				$bindings,
+				$this->join(
+					$join['type'] ?? 'JOIN',
+					$join['table'] ?? null,
+					$join['on'] ?? null
+				)
+			);
 		}
 
 		return [
 			'query'    => implode(' ', array_filter($query)),
-			'bindings' => [],
+			'bindings' => $bindings,
 		];
 	}
 
 	/**
 	 * Creates a limit and offset query instruction
+	 *
+	 * @return array{query: string|null, bindings: array<string, int|string>}
 	 */
 	public function limit(int $offset = 0, int|null $limit = null): array
 	{
@@ -499,7 +549,7 @@ abstract class Sql
 		$limitBinding  = $this->bindingName('limit');
 
 		return [
-			'query' => 'LIMIT ' . $offsetBinding . ', ' . $limitBinding,
+			'query'    => 'LIMIT ' . $offsetBinding . ', ' . $limitBinding,
 			'bindings' => [
 				$limitBinding  => $limit,
 				$offsetBinding => $offset,
@@ -509,6 +559,8 @@ abstract class Sql
 
 	/**
 	 * Creates the order by syntax
+	 *
+	 * @return array{query: string|null, bindings: array{}}
 	 */
 	public function order(string|null $order = null): array
 	{
@@ -550,12 +602,12 @@ abstract class Sql
 	/**
 	 * Builds a select clause
 	 *
-	 * @param array $params List of parameters for the select clause. Check out the defaults for more info.
-	 * @return array An array with the query and the bindings
+	 * @param $params List of parameters for the select clause. Check out the defaults for more info.
+	 * @return array{query: string, bindings: array}
 	 */
 	public function select(array $params = []): array
 	{
-		$defaults = [
+		$options = [
 			'table'    => '',
 			'columns'  => '*',
 			'join'     => null,
@@ -566,10 +618,10 @@ abstract class Sql
 			'order'    => null,
 			'offset'   => 0,
 			'limit'    => null,
-			'bindings' => []
+			'bindings' => [],
+			...$params
 		];
 
-		$options  = array_merge($defaults, $params);
 		$bindings = $options['bindings'];
 		$query    = ['SELECT'];
 
@@ -624,10 +676,10 @@ abstract class Sql
 			$result = [];
 
 			foreach ($columns as $column) {
-				[$table, $columnPart] = $this->splitIdentifier($table, $column);
+				[$source, $name] = $this->splitIdentifier($table, $column);
 
-				if ($this->validateColumn($table, $columnPart) === true) {
-					$result[] = $this->combineIdentifier($table, $columnPart);
+				if ($this->validateColumn($source, $name) === true) {
+					$result[] = $this->combineIdentifier($source, $name);
 				}
 			}
 
@@ -640,8 +692,9 @@ abstract class Sql
 	/**
 	 * Splits a (qualified) identifier into table and column
 	 *
-	 * @param string $table Default table if the identifier is not qualified
-	 * @throws \Kirby\Exception\InvalidArgumentException if an invalid identifier is given
+	 * @param $table Default table if the identifier is not qualified
+	 * @return array{0: string, 1: string}
+	 * @throws InvalidArgumentException if an invalid identifier is given
 	 */
 	public function splitIdentifier(string $table, string $identifier): array
 	{
@@ -659,74 +712,95 @@ abstract class Sql
 			],
 
 			// every other number is an error
-			default => throw new InvalidArgumentException('Invalid identifier ' . $identifier)
+			default => throw new InvalidArgumentException(
+				message: 'Invalid identifier ' . $identifier
+			)
 		};
 	}
 
 	/**
-	 * Returns a query to list the tables of the current database;
-	 * the query needs to return rows with a column `name`
-	 */
-	abstract public function tables(): array;
-
-	/**
 	 * Validates and quotes a table name
 	 *
-	 * @throws \Kirby\Exception\InvalidArgumentException if an invalid table name is given
+	 * @throws InvalidArgumentException if an invalid table name is given
 	 */
 	public function tableName(string $table): string
 	{
 		// validate table
 		if ($this->database->validateTable($table) === false) {
-			throw new InvalidArgumentException('Invalid table ' . $table);
+			throw new InvalidArgumentException(
+				message: 'Invalid table ' . $table
+			);
 		}
 
 		return $this->quoteIdentifier($table);
 	}
 
 	/**
+	 * Returns a query to list the tables of the current database;
+	 * the query needs to return rows with a column `name`
+	 *
+	 * @return array{query: string, bindings: array}
+	 */
+	abstract public function tables(): array;
+
+	/**
 	 * Unquotes an identifier (table *or* column)
 	 */
 	public function unquoteIdentifier(string $identifier): string
 	{
-		// remove quotes around the identifier
-		if (in_array(Str::substr($identifier, 0, 1), ['"', '`']) === true) {
-			$identifier = Str::substr($identifier, 1);
+		foreach (['`', '"'] as $quote) {
+			if (
+				Str::length($identifier) >= 2 &&
+				str_starts_with($identifier, $quote) === true &&
+				str_ends_with($identifier, $quote) === true
+			) {
+				// only the wrapping quote can be escaped inside
+				return str_replace(
+					$quote . $quote,
+					$quote,
+					Str::substr($identifier, 1, -1)
+				);
+			}
 		}
 
-		if (in_array(Str::substr($identifier, -1), ['"', '`']) === true) {
-			$identifier = Str::substr($identifier, 0, -1);
-		}
-
-		// unescape duplicated quotes
-		return str_replace(['""', '``'], ['"', '`'], $identifier);
+		// not quoted, so nothing to unwrap or unescape
+		return $identifier;
 	}
 
 	/**
 	 * Builds an update clause
 	 *
-	 * @param array $params List of parameters for the update clause. See defaults for more info.
+	 * @param $params List of parameters for the update clause. See defaults for more info.
+	 * @return array{query: string, bindings: array}
 	 */
 	public function update(array $params = []): array
 	{
-		$defaults = [
+		$options = [
 			'table'    => null,
 			'values'   => null,
 			'where'    => null,
-			'bindings' => []
+			'bindings' => [],
+			...$params
 		];
 
-		$options  = array_merge($defaults, $params);
 		$bindings = $options['bindings'];
 
 		// start the query
 		$query = ['UPDATE ' . $this->tableName($options['table']) . ' SET'];
 
 		// add the values
-		$this->extend($query, $bindings, $this->values($options['table'], $options['values']));
+		$this->extend(
+			$query,
+			$bindings,
+			$this->values($options['table'], $options['values'])
+		);
 
 		// add the where clause
-		$this->extend($query, $bindings, $this->where($options['where']));
+		$this->extend(
+			$query,
+			$bindings,
+			$this->where($options['where'])
+		);
 
 		return [
 			'query'    => $this->query($query),
@@ -737,49 +811,23 @@ abstract class Sql
 	/**
 	 * Validates a given column name in a table
 	 *
-	 * @throws \Kirby\Exception\InvalidArgumentException If the column is invalid
+	 * @throws InvalidArgumentException If the column is invalid
 	 */
 	public function validateColumn(string $table, string $column): bool
 	{
 		if ($this->database->validateColumn($table, $column) !== true) {
-			throw new InvalidArgumentException('Invalid column ' . $column);
+			throw new InvalidArgumentException(
+				message: 'Invalid column ' . $column
+			);
 		}
 
 		return true;
 	}
 
 	/**
-	 * Builds a safe list of values for insert, select or update queries
-	 *
-	 * @param string $table Table name
-	 * @param mixed $values A value string or array of values
-	 * @param string $separator A separator which should be used to join values
-	 * @param bool $set If true builds a set list of values for update clauses
-	 * @param bool $enforceQualified Always use fully qualified column names
-	 */
-	public function values(
-		string $table,
-		$values,
-		string $separator = ', ',
-		bool $set = true,
-		bool $enforceQualified = false
-	): array {
-		if (is_array($values) === false) {
-			return [
-				'query' => $values,
-				'bindings' => []
-			];
-		}
-
-		if ($set === true) {
-			return $this->valueSet($table, $values, $separator, $enforceQualified);
-		}
-
-		return $this->valueList($table, $values, $separator, $enforceQualified);
-	}
-
-	/**
 	 * Creates a list of fields and values
+	 *
+	 * @return array{query: string, bindings: array<string, mixed>}
 	 */
 	public function valueList(
 		string $table,
@@ -809,11 +857,9 @@ abstract class Sql
 				$value = json_encode($value);
 			}
 
-			// add the binding
-			$bindings[$bindingName = $this->bindingName('value')] = $value;
-
-			// create the query
-			$query[] = $bindingName;
+			$binding            = $this->bindingName('value');
+			$bindings[$binding] = $value;
+			$query[]            = $binding;
 		}
 
 		return [
@@ -823,7 +869,49 @@ abstract class Sql
 	}
 
 	/**
+	 * Builds a safe list of values for insert, select or update queries
+	 *
+	 * @param $values A value string or array of values
+	 * @param $separator A separator which should be used to join values
+	 * @param $set If true builds a set list of values for update clauses
+	 * @param $enforceQualified Always use fully qualified column names
+	 * @return array{query: mixed, bindings: array<string, mixed>}
+	 */
+	public function values(
+		string $table,
+		$values,
+		string $separator = ', ',
+		bool $set = true,
+		bool $enforceQualified = false
+	): array {
+		if (is_array($values) === false) {
+			return [
+				'query' => $values,
+				'bindings' => []
+			];
+		}
+
+		if ($set === true) {
+			return $this->valueSet(
+				$table,
+				$values,
+				$separator,
+				$enforceQualified
+			);
+		}
+
+		return $this->valueList(
+			$table,
+			$values,
+			$separator,
+			$enforceQualified
+		);
+	}
+
+	/**
 	 * Creates a set of values
+	 *
+	 * @return array{query: string, bindings: array<string, mixed>}
 	 */
 	public function valueSet(
 		string $table,
@@ -850,11 +938,9 @@ abstract class Sql
 				$value = json_encode($value);
 			}
 
-			// add the binding
-			$bindings[$bindingName = $this->bindingName('value')] = $value;
-
-			// create the query
-			$query[] = $key . ' = ' . $bindingName;
+			$binding            = $this->bindingName('value');
+			$bindings[$binding] = $value;
+			$query[]            = $key . ' = ' . $binding;
 		}
 
 		return [
@@ -863,6 +949,11 @@ abstract class Sql
 		];
 	}
 
+	/**
+	 * Creates the where syntax
+	 *
+	 * @return array{query: string|null, bindings: array}
+	 */
 	public function where(string|array|null $where, array $bindings = []): array
 	{
 		if (empty($where) === true) {
@@ -882,10 +973,9 @@ abstract class Sql
 		$query = [];
 
 		foreach ($where as $key => $value) {
-			$binding = $this->bindingName('where_' . $key);
+			$binding            = $this->bindingName('where_' . $key);
 			$bindings[$binding] = $value;
-
-			$query[] = $key . ' = ' . $binding;
+			$query[]            = $key . ' = ' . $binding;
 		}
 
 		return [

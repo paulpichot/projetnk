@@ -7,27 +7,24 @@ use DateTime;
 use DateTimeInterface;
 use DateTimeZone;
 use Exception;
+use IntlCalendar;
 use IntlDateFormatter;
+use Kirby\Cms\App;
 use Kirby\Exception\InvalidArgumentException;
+use Stringable;
 
 /**
  * Extension for PHP's `DateTime` class
- * @since 3.6.2
  *
- * @package   Kirby Toolkit
- * @author    Bastian Allgeier <bastian@getkirby.com>,
- *            Lukas Bestle <lukas@getkirby.com>
- * @link      https://getkirby.com
  * @copyright Bastian Allgeier
  * @license   https://opensource.org/licenses/MIT
+ * @since     3.6.2
  */
-class Date extends DateTime
+class Date extends DateTime implements Stringable
 {
 	/**
-	 * Class constructor
-	 *
-	 * @param string|int|\DateTimeInterface $datetime Datetime string, UNIX timestamp or object
-	 * @param \DateTimeZone|null $timezone Optional default timezone if `$datetime` is string
+	 * @param $datetime Datetime string, UNIX timestamp or object
+	 * @param $timezone Optional default timezone if `$datetime` is string
 	 */
 	public function __construct(
 		string|int|DateTimeInterface $datetime = 'now',
@@ -55,10 +52,10 @@ class Date extends DateTime
 	/**
 	 * Rounds the datetime value up to next value of the specified unit
 	 *
-	 * @param string $unit `year`, `month`, `day`, `hour`, `minute` or `second`
+	 * @param 'year'|'month'|'day'|'hour'|'minute'|'second' $unit
 	 * @return $this
 	 *
-	 * @throws \Kirby\Exception\InvalidArgumentException If the unit name is invalid
+	 * @throws InvalidArgumentException If the unit name is invalid
 	 */
 	public function ceil(string $unit): static
 	{
@@ -72,7 +69,7 @@ class Date extends DateTime
 	/**
 	 * Returns the interval between the provided and the object's datetime
 	 *
-	 * @param \DateTimeZone|null $timezone Optional default timezone if `$datetime` is string
+	 * @param $timezone Optional default timezone if `$datetime` is string
 	 */
 	public function compare(
 		string|int|DateTimeInterface $datetime = 'now',
@@ -83,6 +80,8 @@ class Date extends DateTime
 
 	/**
 	 * Gets or sets the day value
+	 *
+	 * @return int<1, 31>
 	 */
 	public function day(int|null $day = null): int
 	{
@@ -90,17 +89,60 @@ class Date extends DateTime
 			return (int)$this->format('d');
 		}
 
-		$this->setDate($this->year(), $this->month(), $day);
+		$this->setDate(
+			$this->year(),
+			$this->month(),
+			$day
+		);
+
 		return $this->day();
+	}
+
+	/**
+	 * Returns the first day of the week (0 = Sunday ... 6 = Saturday)
+	 * for the given locale (or as defined via config option)
+	 *
+	 * @since 4.5.0
+	 *
+	 * @return int<0, 6>
+	 */
+	public static function firstWeekday(string $locale): int
+	{
+		$weekday = App::instance(lazy: true)?->option('date.weekday');
+
+		if (is_int($weekday) === true && $weekday >= 0 && $weekday <= 6) {
+			return $weekday;
+		}
+
+		// returns Monday as default first day of week
+		// if `IntlCalendar` class not available
+		// @codeCoverageIgnoreStart
+		if (class_exists(IntlCalendar::class) === false) {
+			return 1;
+		}
+		// @codeCoverageIgnoreEnd
+
+		$calendar = IntlCalendar::createInstance(null, $locale);
+
+		/** @var int<1, 7>|false $day */
+		$day = $calendar->getFirstDayOfWeek();
+
+		// if any error occurs, return Monday
+		if ($day === false) {
+			return 1; // @codeCoverageIgnore
+		}
+
+		// convert to 0-6 index numbering
+		return $day - 1;
 	}
 
 	/**
 	 * Rounds the datetime value down to the specified unit
 	 *
-	 * @param string $unit `year`, `month`, `day`, `hour`, `minute` or `second`
+	 * @param 'year'|'month'|'day'|'hour'|'minute'|'second' $unit
 	 * @return $this
 	 *
-	 * @throws \Kirby\Exception\InvalidArgumentException If the unit name is invalid
+	 * @throws InvalidArgumentException If the unit name is invalid
 	 */
 	public function floor(string $unit): static
 	{
@@ -117,6 +159,7 @@ class Date extends DateTime
 
 		$flooredDate = $this->format($formats[$unit]);
 		$this->set($flooredDate, $this->timezone());
+
 		return $this;
 	}
 
@@ -124,8 +167,8 @@ class Date extends DateTime
 	 * Formats the datetime value with a custom handler
 	 * or with the globally configured one
 	 *
-	 * @param 'date'|'intl'|'strftime'|null $handler Custom date handler or `null`
-	 *                                               for the globally configured one
+	 * @param 'date'|'intl'|'strftime'|null $handler Date handler, `null` for the configured one
+	 * @return ($format is null ? int : string|false)
 	 */
 	public function formatWithHandler(
 		string|IntlDateFormatter|null $format = null,
@@ -136,6 +179,8 @@ class Date extends DateTime
 
 	/**
 	 * Gets or sets the hour value
+	 *
+	 * @return int<0, 23>
 	 */
 	public function hour(int|null $hour = null): int
 	{
@@ -150,7 +195,7 @@ class Date extends DateTime
 	/**
 	 * Checks if the object's datetime is the same as the given datetime
 	 *
-	 * @param \DateTimeZone|null $timezone Optional default timezone if `$datetime` is string
+	 * @param $timezone Optional default timezone if `$datetime` is string
 	 */
 	public function is(
 		string|int|DateTimeInterface $datetime = 'now',
@@ -162,7 +207,7 @@ class Date extends DateTime
 	/**
 	 * Checks if the object's datetime is after the given datetime
 	 *
-	 * @param \DateTimeZone|null $timezone Optional default timezone if `$datetime` is string
+	 * @param $timezone Optional default timezone if `$datetime` is string
 	 */
 	public function isAfter(
 		string|int|DateTimeInterface $datetime = 'now',
@@ -174,7 +219,7 @@ class Date extends DateTime
 	/**
 	 * Checks if the object's datetime is before the given datetime
 	 *
-	 * @param \DateTimeZone|null $timezone Optional default timezone if `$datetime` is string
+	 * @param $timezone Optional default timezone if `$datetime` is string
 	 */
 	public function isBefore(
 		string|int|DateTimeInterface $datetime = 'now',
@@ -196,7 +241,7 @@ class Date extends DateTime
 	/**
 	 * Checks if the object's datetime is at or before the given datetime
 	 *
-	 * @param \DateTimeZone|null $timezone Optional default timezone if `$datetime` is string
+	 * @param $timezone Optional default timezone if `$datetime` is string
 	 */
 	public function isMax(
 		string|int|DateTimeInterface $datetime = 'now',
@@ -208,7 +253,7 @@ class Date extends DateTime
 	/**
 	 * Checks if the object's datetime is at or after the given datetime
 	 *
-	 * @param \DateTimeZone|null $timezone Optional default timezone if `$datetime` is string
+	 * @param $timezone Optional default timezone if `$datetime` is string
 	 */
 	public function isMin(
 		string|int|DateTimeInterface $datetime = 'now',
@@ -219,6 +264,8 @@ class Date extends DateTime
 
 	/**
 	 * Gets the microsecond value
+	 *
+	 * @return int<0, 999999>
 	 */
 	public function microsecond(): int
 	{
@@ -227,6 +274,8 @@ class Date extends DateTime
 
 	/**
 	 * Gets the millisecond value
+	 *
+	 * @return int<0, 999>
 	 */
 	public function millisecond(): int
 	{
@@ -235,6 +284,8 @@ class Date extends DateTime
 
 	/**
 	 * Gets or sets the minute value
+	 *
+	 * @return int<0, 59>
 	 */
 	public function minute(int|null $minute = null): int
 	{
@@ -248,6 +299,8 @@ class Date extends DateTime
 
 	/**
 	 * Gets or sets the month value
+	 *
+	 * @return int<1, 12>
 	 */
 	public function month(int|null $month = null): int
 	{
@@ -262,14 +315,22 @@ class Date extends DateTime
 	/**
 	 * Returns the datetime which is nearest to the object's datetime
 	 *
-	 * @param string|int|\DateTimeInterface ...$datetime Datetime strings, UNIX timestamps or objects
+	 * @template T of string|int|DateTimeInterface
+	 * @param T ...$datetime Datetime strings, UNIX timestamps or objects
+	 * @return T
 	 */
 	public function nearest(
 		string|int|DateTimeInterface ...$datetime
 	): string|int|DateTimeInterface {
+		if ($datetime === []) {
+			throw new InvalidArgumentException(
+				message: 'At least one datetime must be provided'
+			);
+		}
+
 		$timestamp = $this->timestamp();
+		$nearest   = $datetime[0];
 		$minDiff   = PHP_INT_MAX;
-		$nearest   = null;
 
 		foreach ($datetime as $item) {
 			$itemObject    = new static($item, $this->timezone());
@@ -287,8 +348,6 @@ class Date extends DateTime
 
 	/**
 	 * Returns an instance of the current datetime
-	 *
-	 * @param \DateTimeZone|null $timezone
 	 */
 	public static function now(DateTimeZone|null $timezone = null): static
 	{
@@ -300,10 +359,10 @@ class Date extends DateTime
 	 * or fails silently by returning `null` on error
 	 */
 	public static function optional(
-		string|null $datetime = null,
+		string|int|DateTimeInterface|null $datetime = null,
 		DateTimeZone|null $timezone = null
 	): static|null {
-		if (empty($datetime) === true) {
+		if ($datetime === null || $datetime === '') {
 			return null;
 		}
 
@@ -317,11 +376,11 @@ class Date extends DateTime
 	/**
 	 * Rounds the date to the nearest value of the given unit
 	 *
-	 * @param string $unit `year`, `month`, `day`, `hour`, `minute` or `second`
-	 * @param int $size Rounding step starting at `0` of the specified unit
+	 * @param 'year'|'month'|'day'|'hour'|'minute'|'second' $unit
+	 * @param $size Rounding step starting at `0` of the specified unit
 	 * @return $this
 	 *
-	 * @throws \Kirby\Exception\InvalidArgumentException If the unit name or size is invalid
+	 * @throws InvalidArgumentException If the unit name or size is invalid
 	 */
 	public function round(string $unit, int $size = 1): static
 	{
@@ -334,20 +393,19 @@ class Date extends DateTime
 		$this->set($nearest);
 
 		if ($size === 1) {
-			// we are already done
 			return $this;
 		}
 
-		// validate step size
 		if (
-			in_array($unit, ['day', 'month', 'year']) && $size !== 1 ||
+			in_array($unit, ['day', 'month', 'year'], true) && $size !== 1 ||
 			$unit === 'hour' && 24 % $size !== 0 ||
-			in_array($unit, ['second', 'minute']) && 60 % $size !== 0
+			in_array($unit, ['second', 'minute'], true) && 60 % $size !== 0
 		) {
-			throw new InvalidArgumentException('Invalid rounding size for ' . $unit);
+			throw new InvalidArgumentException(
+				message: 'Invalid rounding size for ' . $unit
+			);
 		}
 
-		// round to other rounding steps
 		$value = $this->{$unit}();
 		$value = round($value / $size) * $size;
 		$this->{$unit}($value);
@@ -360,7 +418,7 @@ class Date extends DateTime
 	 * by the defined step
 	 * @since 3.7.0
 	 *
-	 * @param int|array|null $step array of `unit` and `size` to round to nearest
+	 * @param int|array{unit?: string, size?: int}|null $step
 	 */
 	public static function roundedTimestamp(
 		string|null $date = null,
@@ -383,6 +441,8 @@ class Date extends DateTime
 
 	/**
 	 * Gets or sets the second value
+	 *
+	 * @return int<0, 59>
 	 */
 	public function second(int|null $second = null): int
 	{
@@ -397,8 +457,8 @@ class Date extends DateTime
 	/**
 	 * Overwrites the datetime value with a different one
 	 *
-	 * @param string|int|\DateTimeInterface $datetime Datetime string, UNIX timestamp or object
-	 * @param \DateTimeZone|null $timezone Optional default timezone if `$datetime` is string
+	 * @param $datetime Datetime string, UNIX timestamp or object
+	 * @param $timezone Optional default timezone if `$datetime` is string
 	 */
 	public function set(
 		string|int|DateTimeInterface $datetime,
@@ -413,36 +473,38 @@ class Date extends DateTime
 	 *
 	 * @param array|string|int|null $input Full array with `size` and/or `unit` keys, `unit`
 	 *                                     string, `size` int or `null` for the default
-	 * @param array|null $default Default values to use if one or both values are not provided
+	 * @param $default Default values to use if one or both values are not provided
 	 */
 	public static function stepConfig(
 		// no type hint to use InvalidArgumentException at the end
 		$input = null,
-		array|null $default = ['size' => 1, 'unit' => 'day']
+		array $default = ['size' => 1, 'unit' => 'day']
 	): array {
 		if ($input === null) {
 			return $default;
 		}
 
 		if (is_array($input) === true) {
-			$input = array_merge($default, $input);
-			$input['unit'] = strtolower($input['unit']);
-			return $input;
+			$merged = [...$default, ...$input];
+			$merged['unit'] = strtolower($merged['unit']);
+			return $merged;
 		}
 
 		if (is_int($input) === true) {
-			return array_merge($default, ['size' => $input]);
+			return [...$default, 'size' => $input];
 		}
 
 		if (is_string($input) === true) {
-			return array_merge($default, ['unit' => strtolower($input)]);
+			return [...$default, 'unit' => strtolower($input)];
 		}
 
-		throw new InvalidArgumentException('Invalid input');
+		throw new InvalidArgumentException(message: 'Invalid input');
 	}
 
 	/**
 	 * Returns the time in `hh:mm:ss` format
+	 *
+	 * @return non-empty-string
 	 */
 	public function time(): string
 	{
@@ -477,10 +539,11 @@ class Date extends DateTime
 	 * Returns the date, time or datetime in `YYYY-MM-DD hh:mm:ss` format
 	 * with optional timezone
 	 *
-	 * @param string $mode `date`, `time` or `datetime`
-	 * @param bool $timezone Whether the timezone is printed as well
+	 * @param 'date'|'time'|'datetime' $mode
+	 * @param $timezone Whether the timezone is printed as well
+	 * @return non-empty-string
 	 *
-	 * @throws \Kirby\Exception\InvalidArgumentException If the mode is invalid
+	 * @throws InvalidArgumentException If the mode is invalid
 	 */
 	public function toString(
 		string $mode = 'datetime',
@@ -490,7 +553,9 @@ class Date extends DateTime
 			'date'     => 'Y-m-d',
 			'time'     => 'H:i:s',
 			'datetime' => 'Y-m-d H:i:s',
-			default    => throw new InvalidArgumentException('Invalid mode')
+			default    => throw new InvalidArgumentException(
+				message: 'Invalid mode'
+			)
 		};
 
 		if ($timezone === true) {
@@ -498,6 +563,22 @@ class Date extends DateTime
 		}
 
 		return $this->format($format);
+	}
+
+	/**
+	 * Ensures that the provided string is a valid unit name
+	 *
+	 * @throws InvalidArgumentException
+	 */
+	protected static function validateUnit(string $unit): void
+	{
+		$units = ['year', 'month', 'day', 'hour', 'minute', 'second'];
+
+		if (in_array($unit, $units, true) === false) {
+			throw new InvalidArgumentException(
+				message: 'Invalid rounding unit: ' . $unit
+			);
+		}
 	}
 
 	/**
@@ -511,18 +592,5 @@ class Date extends DateTime
 
 		$this->setDate($year, $this->month(), $this->day());
 		return $this->year();
-	}
-
-	/**
-	 * Ensures that the provided string is a valid unit name
-	 *
-	 * @throws \Kirby\Exception\InvalidArgumentException
-	 */
-	protected static function validateUnit(string $unit): void
-	{
-		$units = ['year', 'month', 'day', 'hour', 'minute', 'second'];
-		if (in_array($unit, $units) === false) {
-			throw new InvalidArgumentException('Invalid rounding unit');
-		}
 	}
 }

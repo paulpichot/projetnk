@@ -4,6 +4,7 @@ namespace Kirby\Api;
 
 use Closure;
 use Exception;
+use Kirby\Exception\NotFoundException;
 use Kirby\Toolkit\Collection as BaseCollection;
 use Kirby\Toolkit\Str;
 
@@ -13,9 +14,6 @@ use Kirby\Toolkit\Str;
  * stuff like pagination and proper JSON output
  * for collections in REST calls.
  *
- * @package   Kirby Api
- * @author    Bastian Allgeier <bastian@getkirby.com>
- * @link      https://getkirby.com
  * @copyright Bastian Allgeier
  * @license   https://getkirby.com/license
  */
@@ -28,7 +26,7 @@ class Collection
 	/**
 	 * Collection constructor
 	 *
-	 * @throws \Exception
+	 * @throws Exception
 	 */
 	public function __construct(
 		protected Api $api,
@@ -40,7 +38,7 @@ class Collection
 
 		if ($data === null) {
 			if (($schema['default'] ?? null) instanceof Closure === false) {
-				throw new Exception('Missing collection data');
+				throw new Exception(message: 'Missing collection data');
 			}
 
 			$this->data = $schema['default']->call($this->api);
@@ -50,13 +48,15 @@ class Collection
 			isset($schema['type']) === true &&
 			$this->data instanceof $schema['type'] === false
 		) {
-			throw new Exception('Invalid collection type');
+			throw new Exception(message: 'Invalid collection type');
 		}
 	}
 
 	/**
+	 * @param $keys Comma-separated string or array of keys,
+	 *             `null` for all keys, `false` to keep the selection
 	 * @return $this
-	 * @throws \Exception
+	 * @throws Exception
 	 */
 	public function select($keys = null): static
 	{
@@ -69,7 +69,7 @@ class Collection
 		}
 
 		if ($keys !== null && is_array($keys) === false) {
-			throw new Exception('Invalid select keys');
+			throw new Exception(message: 'Invalid select keys');
 		}
 
 		$this->select = $keys;
@@ -77,8 +77,9 @@ class Collection
 	}
 
 	/**
-	 * @throws \Kirby\Exception\NotFoundException
-	 * @throws \Exception
+	 * @return list<array<string, mixed>>
+	 * @throws NotFoundException
+	 * @throws Exception
 	 */
 	public function toArray(): array
 	{
@@ -102,13 +103,21 @@ class Collection
 	}
 
 	/**
-	 * @throws \Kirby\Exception\NotFoundException
-	 * @throws \Exception
+	 * @return array<string, mixed>
+	 * @throws NotFoundException
+	 * @throws Exception
 	 */
 	public function toResponse(): array
 	{
-		if ($query = $this->api->requestQuery('query')) {
-			$this->data = $this->data->query($query);
+		$query = $this->api->requestQuery('query');
+
+		if (is_array($query) === true) {
+			$this->data = $this->data->query(array_filter([
+				'limit'    => $query['limit'] ?? null,
+				'offset'   => $query['offset'] ?? null,
+				'paginate' => $query['paginate'] ?? null,
+				'search'   => $query['search'] ?? null,
+			], fn ($value) => $value !== null));
 		}
 
 		if (!$this->data->pagination()) {

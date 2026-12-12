@@ -9,14 +9,10 @@ use Kirby\Toolkit\Str;
 
 /**
  * Sane handler for XML files
- * @since 3.5.4
  *
- * @package   Kirby Sane
- * @author    Bastian Allgeier <bastian@getkirby.com>,
- *            Lukas Bestle <lukas@getkirby.com>
- * @link      https://getkirby.com
  * @copyright Bastian Allgeier
  * @license   https://opensource.org/licenses/MIT
+ * @since     3.5.4
  */
 class Xml extends DomHandler
 {
@@ -24,10 +20,12 @@ class Xml extends DomHandler
 	 * Custom callback for additional element sanitization
 	 * @internal
 	 *
-	 * @return array Array with exception objects for each modification
+	 * @return list<InvalidArgumentException> Exceptions for each modification
 	 */
-	public static function sanitizeElement(DOMElement $element, array $options): array
-	{
+	public static function sanitizeElement(
+		DOMElement $element,
+		array $options
+	): array {
 		$errors = [];
 
 		// if we are validating an XML file, block all SVG and HTML namespaces
@@ -42,8 +40,8 @@ class Xml extends DomHandler
 				) {
 					$element->removeAttributeNS($value, $namespace);
 					$errors[] = new InvalidArgumentException(
-						'The namespace "' . $value . '" is not allowed' .
-						' (around line ' . $element->getLineNo() . ')'
+						message: 'The namespace "' . $value . '" is not allowed' .
+							' (around line ' . $element->getLineNo() . ')'
 					);
 				}
 			}
@@ -56,8 +54,10 @@ class Xml extends DomHandler
 	 * Custom callback for additional doctype validation
 	 * @internal
 	 */
-	public static function validateDoctype(DOMDocumentType $doctype, array $options): void
-	{
+	public static function validateDoctype(
+		DOMDocumentType $doctype,
+		array $options
+	): void {
 		// if we are validating an XML file, block all SVG and HTML doctypes
 		if (
 			static::class === self::class &&
@@ -66,7 +66,9 @@ class Xml extends DomHandler
 				Str::contains($doctype->name, 'svg', true) === true
 			)
 		) {
-			throw new InvalidArgumentException('The doctype is not allowed in XML files');
+			throw new InvalidArgumentException(
+				message: 'The doctype is not allowed in XML files'
+			);
 		}
 	}
 }

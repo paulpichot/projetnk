@@ -2,25 +2,24 @@
 
 namespace Kirby\Http\Request;
 
+use Stringable;
+
 /**
  * The Query class helps to
  * parse and inspect URL queries
  * as part of the Request object
  *
- * @package   Kirby Http
- * @author    Bastian Allgeier <bastian@getkirby.com>
- * @link      https://getkirby.com
  * @copyright Bastian Allgeier
  * @license   https://opensource.org/licenses/MIT
  */
-class Query
+class Query implements Stringable
 {
 	use Data;
 
 	/**
 	 * The Query data array
 	 */
-	protected array|null $data = null;
+	protected array $data;
 
 	/**
 	 * Creates a new Query object.
@@ -42,6 +41,14 @@ class Query
 	}
 
 	/**
+	 * Magic string converter
+	 */
+	public function __toString(): string
+	{
+		return $this->toString();
+	}
+
+	/**
 	 * Returns the Query data as array
 	 */
 	public function data(): array
@@ -54,7 +61,7 @@ class Query
 	 */
 	public function isEmpty(): bool
 	{
-		return empty($this->data) === true;
+		return $this->data === [];
 	}
 
 	/**
@@ -62,7 +69,7 @@ class Query
 	 */
 	public function isNotEmpty(): bool
 	{
-		return empty($this->data) === false;
+		return $this->data !== [];
 	}
 
 	/**
@@ -72,13 +79,5 @@ class Query
 	public function toString(): string
 	{
 		return http_build_query($this->data());
-	}
-
-	/**
-	 * Magic string converter
-	 */
-	public function __toString(): string
-	{
-		return $this->toString();
 	}
 }

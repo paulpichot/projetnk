@@ -2,62 +2,97 @@
 
 namespace Kirby\Option;
 
-use Kirby\Blueprint\Factory;
-use Kirby\Blueprint\NodeIcon;
-use Kirby\Blueprint\NodeText;
 use Kirby\Cms\ModelWithContent;
+use Kirby\Toolkit\HasI18n;
+use Kirby\Toolkit\HtmlString;
 
 /**
  * Option for select fields, radio fields, etc.
  *
- * @package   Kirby Option
- * @author    Bastian Allgeier <bastian@getkirby.com>
- * @link      https://getkirby.com
  * @copyright Bastian Allgeier
  * @license   https://opensource.org/licenses/MIT
  */
 class Option
 {
+	use HasI18n;
+
+	public HtmlString|string|array $text;
+
+	/**
+	 * @param $resolve Deprecated, will be removed in v7
+	 */
 	public function __construct(
 		public string|int|float|null $value,
 		public bool $disabled = false,
-		public NodeIcon|null $icon = null,
-		public NodeText|null $info = null,
-		public NodeText|null $text = null
+		public string|null $icon = null,
+		public HtmlString|string|array|null $info = null,
+		HtmlString|string|array|null $text = null,
+		public bool $resolve = true
 	) {
-		$this->text ??= new NodeText(['en' => $this->value]);
+		$this->text = $text ?? ['en' => $this->value];
 	}
 
-	public static function factory(string|int|float|array|null $props): static
-	{
+	/**
+	 * @param $resolve Deprecated, will be removed in v7
+	 */
+	public static function factory(
+		string|int|float|array|null $props,
+		bool $resolve = true
+	): static {
 		if (is_array($props) === false) {
 			$props = ['value' => $props];
 		}
 
-		$props = Factory::apply($props, [
-			'icon' => NodeIcon::class,
-			'info' => NodeText::class,
-			'text' => NodeText::class
-		]);
+		// Normalize info to be an array, unless it is trusted HTML:
+		// that is already resolved and `I18n::translate()` would
+		// cast it back to an untrusted string
+		if (isset($props['info']) === true) {
+			$props['info'] = match (true) {
+				is_array($props['info']),
+				$props['info'] instanceof HtmlString => $props['info'],
+				$props['info'] === false => null,
+				default                  => ['en' => $props['info']]
+			};
+		}
 
-		return new static(...$props);
+		// Normalize text to be an array, unless it is trusted HTML:
+		// that is already resolved and `I18n::translate()` would
+		// cast it back to an untrusted string
+		if (isset($props['text']) === true) {
+			$props['text'] = match (true) {
+				is_array($props['text']),
+				$props['text'] instanceof HtmlString => $props['text'],
+				$props['text'] === false => null,
+				default                  => ['en' => $props['text']]
+			};
+		}
+
+		return new static(...$props, resolve: $resolve);
 	}
 
-	public function id(): string|int|float
+	public function id(): string
 	{
-		return $this->value ?? '';
+		return (string)($this->value ?? '');
 	}
 
 	/**
 	 * Renders all data for the option
+	 *
+	 * @return array<string, mixed>
 	 */
-	public function render(ModelWithContent $model): array
-	{
+	public function render(
+		ModelWithContent $model,
+		bool $safeMode = true
+	): array {
+		$info = $this->i18n($this->info);
+		$text = $this->i18n($this->text);
+		$method = $safeMode === true ? 'toSafeHtmlString' : 'toString';
+
 		return [
 			'disabled' => $this->disabled,
-			'icon'     => $this->icon?->render($model),
-			'info'     => $this->info?->render($model),
-			'text'     => $this->text?->render($model),
+			'icon'     => $this->icon,
+			'info'     => $info && $this->resolve === true ? $model->$method($info) : $info,
+			'text'     => $text && $this->resolve === true ? $model->$method($text) : $text,
 			'value'    => $this->value
 		];
 	}

@@ -9,11 +9,10 @@ use Kirby\Toolkit\Str;
  * A wrapper around an URL path
  * that converts the path into a Kirby stack
  *
- * @package   Kirby Http
- * @author    Bastian Allgeier <bastian@getkirby.com>
- * @link      https://getkirby.com
  * @copyright Bastian Allgeier
  * @license   https://opensource.org/licenses/MIT
+ *
+ * @extends Collection<string>
  */
 class Path extends Collection
 {
@@ -35,7 +34,7 @@ class Path extends Collection
 		bool $leadingSlash = false,
 		bool $trailingSlash = false
 	): string {
-		if (empty($this->data) === true) {
+		if ($this->data === []) {
 			return '';
 		}
 

@@ -2,6 +2,8 @@
 
 namespace Kirby\Cms;
 
+use Closure;
+
 /**
  * Extension of the Collection class that
  * introduces `Roles::factory()` to convert an
@@ -10,16 +12,17 @@ namespace Kirby\Cms;
  * a `Roles::load()` method that handles loading
  * role definitions from disk.
  *
- * @package   Kirby Cms
- * @author    Bastian Allgeier <bastian@getkirby.com>
- * @link      https://getkirby.com
  * @copyright Bastian Allgeier
  * @license   https://getkirby.com/license
+ *
+ * @extends Collection<Role>
  */
 class Roles extends Collection
 {
 	/**
 	 * All registered roles methods
+	 *
+	 * @var array<string, Closure>
 	 */
 	public static array $methods = [];
 
@@ -33,18 +36,17 @@ class Roles extends Collection
 	 * use `$user->roles()` without additional filters.
 	 *
 	 * @return $this|static
-	 * @throws \Exception
 	 */
 	public function canBeChanged(): static
 	{
 		if (App::instance()->user()?->isAdmin() !== true) {
-			return $this->filter(function ($role) {
-				$newUser = new User([
+			return $this->filter('isAccessible', true)->filter(function ($role) {
+				$user = new User([
 					'email' => 'test@getkirby.com',
 					'role'  => $role->id()
 				]);
 
-				return $newUser->permissions()->can('changeRole');
+				return $user->guards()->isAvailable('changeRole');
 			});
 		}
 
@@ -59,24 +61,30 @@ class Roles extends Collection
 	 * Use with `$kirby->roles()`.
 	 *
 	 * @return $this|static
-	 * @throws \Exception
 	 */
 	public function canBeCreated(): static
 	{
 		if (App::instance()->user()?->isAdmin() !== true) {
-			return $this->filter(function ($role) {
-				$newUser = new User([
+			return $this->filter('isAccessible', true)->filter(function ($role) {
+				$user = new User([
 					'email' => 'test@getkirby.com',
 					'role'  => $role->id()
 				]);
 
-				return $newUser->permissions()->can('create');
+				return $user->guards()->isAvailable('create');
 			});
 		}
 
 		return $this;
 	}
 
+	/**
+	 * Creates a roles collection from the given role definitions
+	 * and always includes the admin role
+	 *
+	 * @param array<array<string, mixed>> $roles
+	 * @param array<string, mixed> $inject Props to add to each role if not defined
+	 */
 	public static function factory(array $roles, array $inject = []): static
 	{
 		$collection = new static();
@@ -89,34 +97,39 @@ class Roles extends Collection
 
 		// always include the admin role
 		if ($collection->find('admin') === null) {
-			$collection->set('admin', Role::admin());
+			$collection->set('admin', Role::defaultAdmin());
 		}
 
 		// return the collection sorted by name
 		return $collection->sort('name', 'asc');
 	}
 
+	/**
+	 * Loads all roles from plugins and the given blueprints
+	 * directory and always includes the admin role
+	 *
+	 * @param array<string, mixed> $inject Props to add to each role if not defined
+	 */
 	public static function load(string|null $root = null, array $inject = []): static
 	{
 		$kirby = App::instance();
 		$roles = new static();
 
 		// load roles from plugins
-		foreach ($kirby->extensions('blueprints') as $blueprintName => $blueprint) {
-			if (substr($blueprintName, 0, 6) !== 'users/') {
+		foreach ($kirby->extensions('blueprints') as $name => $blueprint) {
+			if (str_starts_with($name, 'users/') === false) {
 				continue;
 			}
 
-			// callback option can be return array or blueprint file path
+			// the callback can return an array or a blueprint file path
 			if (is_callable($blueprint) === true) {
 				$blueprint = $blueprint($kirby);
 			}
 
-			if (is_array($blueprint) === true) {
-				$role = Role::factory($blueprint, $inject);
-			} else {
-				$role = Role::load($blueprint, $inject);
-			}
+			$role = match (is_array($blueprint)) {
+				true  => Role::factory($blueprint, $inject),
+				false => Role::load($blueprint, $inject)
+			};
 
 			$roles->set($role->id(), $role);
 		}
@@ -124,9 +137,7 @@ class Roles extends Collection
 		// load roles from directory
 		if ($root !== null) {
 			foreach (glob($root . '/*.yml') as $file) {
-				$filename = basename($file);
-
-				if ($filename === 'default.yml') {
+				if (basename($file) === 'default.yml') {
 					continue;
 				}
 
@@ -137,7 +148,7 @@ class Roles extends Collection
 
 		// always include the admin role
 		if ($roles->find('admin') === null) {
-			$roles->set('admin', Role::admin($inject));
+			$roles->set('admin', Role::defaultAdmin($inject));
 		}
 
 		// return the collection sorted by name

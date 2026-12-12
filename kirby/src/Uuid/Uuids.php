@@ -9,16 +9,18 @@ use Kirby\Exception\LogicException;
 
 /**
  * Helper methods that deal with the entirety of UUIDs in the system
- * @since 3.8.0
  *
- * @package   Kirby Uuid
- * @author    Nico Hoffmann <nico@getkirby.com>
- * @link      https://getkirby.com
  * @copyright Bastian Allgeier
  * @license   https://getkirby.com/license
+ * @since     3.8.0
  */
 class Uuids
 {
+	/**
+	 * Cache for the uuid option state
+	 */
+	public static bool|null $enabled = null;
+
 	/**
 	 * Returns the instance for the lookup cache
 	 */
@@ -30,7 +32,7 @@ class Uuids
 	/**
 	 * Runs the callback for each identifiable model of type
 	 *
-	 * @param string $type which models to include (`all`|`page`|`file`|`block`|`struct`)
+	 * @param 'all'|'page'|'file' $type Which models to include
 	 */
 	public static function each(Closure $callback, string $type = 'all'): void
 	{
@@ -82,18 +84,20 @@ class Uuids
 
 	public static function enabled(): bool
 	{
-		return App::instance()->option('content.uuid') !== false;
+		return static::$enabled ??= App::instance()->option('content.uuid') !== false;
 	}
 
 	/**
 	 * Generates UUID for all identifiable models of type
 	 *
-	 * @param string $type which models to include (`all`|`page`|`file`|`block`|`struct`)
+	 * @param 'all'|'page'|'file' $type Which models to include
 	 */
 	public static function generate(string $type = 'all'): void
 	{
 		if (static::enabled() === false) {
-			throw new LogicException('UUIDs have been disabled via the `content.uuid` config option.');
+			throw new LogicException(
+				message: 'UUIDs have been disabled via the `content.uuid` config option.'
+			);
 		}
 
 		static::each(
@@ -106,12 +110,14 @@ class Uuids
 	 * Populates cache with UUIDs for all identifiable models
 	 * that need to be cached (not site and users)
 	 *
-	 * @param string $type which models to include (`all`|`page`|`file`|`block`|`struct`)
+	 * @param 'all'|'page'|'file' $type Which models to include
 	 */
 	public static function populate(string $type = 'all'): void
 	{
 		if (static::enabled() === false) {
-			throw new LogicException('UUIDs have been disabled via the `content.uuid` config option.');
+			throw new LogicException(
+				message: 'UUIDs have been disabled via the `content.uuid` config option.'
+			);
 		}
 
 		static::each(

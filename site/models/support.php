@@ -1,17 +1,23 @@
 <?php
 
 use Kirby\Cms\Page;
-use Kirby\Content\Field;
 
 /**
- * Nous soutenir : l'accroche sert de description par défaut (kirby-seo)
+ * Nous soutenir : l'accroche et l'image du haut de page servent de description et d'image de partage par défaut
+ * (plugin seo)
  */
 class SupportPage extends Page
 {
-    public function metaDefaults(string|null $lang = null): array
+    public function metaDefaults(): array
     {
-        return [
-            'metaDescription' => new Field($this, 'metaDescription', $this->headline()->excerpt(160)),
+        $defaults = [
+            'metaDescription' => $this->headline()->excerpt(160),
         ];
+
+        if ($image = $this->hero_image()->toFile()) {
+            $defaults['ogImage'] = $image->filename();
+        }
+
+        return $defaults;
     }
 }

@@ -8,8 +8,8 @@
  *                                          jamais remplacé
  *
  * Envoyé (dossiers remis à l'identique, fichiers en trop supprimés) : dist, kirby, vendor, assets et le code de site/
- * (blueprints, snippets, templates, plugins, models, api, languages), plus index.php, site/config/config.php et
- * site/config/vite.config.php. Un fichier n'est renvoyé que s'il a changé depuis le dernier envoi (empreintes des
+ * (blueprints, snippets, templates, plugins, models, api, languages), plus index.php, robots.txt, site/config/config.php,
+ * site/config/config.projetnk.org.php et site/config/vite.config.php. Un fichier n'est renvoyé que s'il a changé depuis le dernier envoi (empreintes des
  * fichiers envoyés gardées dans .deploy-state.json, non versionné) ou s'il manque ou diffère sur le serveur.
  * Jamais envoyé ni supprimé : content/ (hors --contenu), media/, site/accounts, site/sessions, site/cache, les autres
  * fichiers de site/config (newsletter.php, licence…), .htaccess, .htpasswd.
@@ -32,7 +32,7 @@ const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 process.chdir(root);
 
 const FOLDERS = ['dist', 'kirby', 'vendor', 'assets', 'site/blueprints', 'site/snippets', 'site/templates', 'site/plugins', 'site/models', 'site/api', 'site/languages'];
-const FILES = ['index.php', 'site/config/config.php', 'site/config/vite.config.php'];
+const FILES = ['index.php', 'robots.txt', 'site/config/config.php', 'site/config/config.projetnk.org.php', 'site/config/vite.config.php'];
 const IGNORED = new Set(['.DS_Store']);
 
 const fail = (message) => {

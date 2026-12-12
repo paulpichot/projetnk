@@ -18,14 +18,16 @@ use Kirby\Toolkit\Str;
  * a simple API to inspect incoming
  * requests.
  *
- * @package   Kirby Http
- * @author    Bastian Allgeier <bastian@getkirby.com>
- * @link      https://getkirby.com
  * @copyright Bastian Allgeier
  * @license   https://opensource.org/licenses/MIT
  */
 class Request
 {
+	/**
+	 * Available auth types and their classes
+	 *
+	 * @var array<string, class-string<Auth>>
+	 */
 	public static array $authTypes = [
 		'basic'   => BasicAuth::class,
 		'bearer'  => BearerAuth::class,
@@ -68,12 +70,6 @@ class Request
 	protected string $method;
 
 	/**
-	 * All options that have been passed to
-	 * the request in the constructor
-	 */
-	protected array $options;
-
-	/**
 	 * The Query object is a wrapper around
 	 * the URL query string, which parses the
 	 * string and provides a clean API to fetch
@@ -83,12 +79,12 @@ class Request
 	 *
 	 * `$request->query()->get('foo')`
 	 */
-	protected Query $query;
+	protected Query|null $query = null;
 
 	/**
 	 * Request URL object
 	 */
-	protected Uri $url;
+	protected Uri|null $url = null;
 
 	/**
 	 * Creates a new Request object
@@ -96,10 +92,10 @@ class Request
 	 * data via the $options array or use
 	 * the data from the incoming request.
 	 */
-	public function __construct(array $options = [])
-	{
-		$this->options = $options;
-		$this->method  = $this->detectRequestMethod($options['method'] ?? null);
+	public function __construct(
+		protected array $options = []
+	) {
+		$this->method = $this->detectRequestMethod($options['method'] ?? null);
 
 		if (isset($options['body']) === true) {
 			$this->body =
@@ -155,7 +151,7 @@ class Request
 		}
 
 		// lazily request the instance for non-CMS use cases
-		$kirby = App::instance(null, true);
+		$kirby = App::instance(lazy: true);
 
 		// tell the CMS responder that the response relies on
 		// the `Authorization` header and its value (even if
@@ -165,21 +161,44 @@ class Request
 		// https://github.com/getkirby/kirby/issues/4423#issuecomment-1166300526
 		$kirby?->response()->usesAuth(true);
 
-		if ($auth = $this->authString()) {
-			$type = Str::lower(Str::before($auth, ' '));
-			$data = Str::after($auth, ' ');
+		$auth = $this->authString();
 
-			$class = static::$authTypes[$type] ?? null;
-			if (!$class || class_exists($class) === false) {
-				return $this->auth = false;
-			}
-
-			$object = new $class($data);
-
-			return $this->auth = $object;
+		if ($auth === null) {
+			return $this->auth = false;
 		}
 
-		return $this->auth = false;
+		$type  = Str::lower(Str::before($auth, ' '));
+		$class = static::$authTypes[$type] ?? null;
+
+		if (!$class || class_exists($class) === false) {
+			return $this->auth = false;
+		}
+
+		return $this->auth = new $class(Str::after($auth, ' '));
+	}
+
+	/**
+	 * Returns the raw auth string from the `auth` option
+	 * or `Authorization` header unless both are empty
+	 */
+	protected function authString(): string|null
+	{
+		// both variants need to be checked separately
+		// because empty strings are treated as invalid
+		// but the `??` operator wouldn't do the fallback
+		$option = $this->options['auth'] ?? null;
+
+		if (is_string($option) === true && $option !== '') {
+			return $option;
+		}
+
+		$header = $this->header('authorization');
+
+		if (is_string($header) === true && $header !== '') {
+			return $header;
+		}
+
+		return null;
 	}
 
 	/**
@@ -224,23 +243,35 @@ class Request
 	public function detectRequestMethod(string|null $method = null): string
 	{
 		// all possible methods
-		$methods = ['GET', 'HEAD', 'POST', 'PUT', 'DELETE', 'CONNECT', 'OPTIONS', 'TRACE', 'PATCH'];
+		$methods = [
+			'CONNECT',
+			'DELETE',
+			'GET',
+			'HEAD',
+			'OPTIONS',
+			'PATCH',
+			'POST',
+			'PUT',
+			'TRACE',
+		];
 
 		// the request method can be overwritten with a header
-		$methodOverride = strtoupper(Environment::getGlobally('HTTP_X_HTTP_METHOD_OVERRIDE', ''));
+		if ($method === null) {
+			$override = Environment::getGlobally('HTTP_X_HTTP_METHOD_OVERRIDE', '');
+			$override = strtoupper($override);
 
-		if (in_array($methodOverride, $methods) === true) {
-			$method ??= $methodOverride;
+			if (in_array($override, $methods, true) === true) {
+				$method = $override;
+			}
 		}
 
 		// final chain of options to detect the method
 		$method ??= Environment::getGlobally('REQUEST_METHOD', 'GET');
 
-		// uppercase the shit out of it
 		$method = strtoupper($method);
 
 		// sanitize the method
-		if (in_array($method, $methods) === false) {
+		if (in_array($method, $methods, true) === false) {
 			$method = 'GET';
 		}
 
@@ -250,7 +281,7 @@ class Request
 	/**
 	 * Returns the domain
 	 */
-	public function domain(): string
+	public function domain(): string|null
 	{
 		return $this->url()->domain();
 	}
@@ -303,6 +334,8 @@ class Request
 	/**
 	 * Return all headers with polyfill for
 	 * missing getallheaders function
+	 *
+	 * @return array<string, mixed>
 	 */
 	public function headers(): array
 	{
@@ -310,26 +343,16 @@ class Request
 
 		foreach (Environment::getGlobally() as $key => $value) {
 			if (
-				substr($key, 0, 5) !== 'HTTP_' &&
-				substr($key, 0, 14) !== 'REDIRECT_HTTP_'
+				str_starts_with($key, 'HTTP_') === false &&
+				str_starts_with($key, 'REDIRECT_HTTP_') === false
 			) {
 				continue;
 			}
 
-			// remove HTTP_
-			$key = str_replace(['REDIRECT_HTTP_', 'HTTP_'], '', $key);
-
-			// convert to lowercase
-			$key = strtolower($key);
-
-			// replace _ with spaces
-			$key = str_replace('_', ' ', $key);
-
-			// uppercase first char in each word
-			$key = ucwords($key);
-
-			// convert spaces to dashes
-			$key = str_replace(' ', '-', $key);
+			// e.g. `HTTP_X_CSRF` becomes `X-Csrf`
+			$key = preg_replace('/^(REDIRECT_)?HTTP_/', '', $key);
+			$key = ucwords(strtolower($key), '_');
+			$key = str_replace('_', '-', $key);
 
 			$headers[$key] = $value;
 		}
@@ -399,28 +422,5 @@ class Request
 		}
 
 		return $this->url ??= Uri::current();
-	}
-
-	/**
-	 * Returns the raw auth string from the `auth` option
-	 * or `Authorization` header unless both are empty
-	 */
-	protected function authString(): string|null
-	{
-		// both variants need to be checked separately
-		// because empty strings are treated as invalid
-		// but the `??` operator wouldn't do the fallback
-
-		$option = $this->options['auth'] ?? null;
-		if (empty($option) === false) {
-			return $option;
-		}
-
-		$header = $this->header('authorization');
-		if (empty($header) === false) {
-			return $header;
-		}
-
-		return null;
 	}
 }

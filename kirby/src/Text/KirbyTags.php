@@ -12,20 +12,22 @@ use Kirby\Toolkit\Str;
  * `KirbyTag::$types`. The default tags for the
  * Cms are located in `kirby/config/tags.php`
  *
- * @package   Kirby Text
- * @author    Bastian Allgeier <bastian@getkirby.com>
- * @link      https://getkirby.com
  * @copyright Bastian Allgeier
  * @license   https://opensource.org/licenses/MIT
  */
 class KirbyTags
 {
+	/**
+	 * Replaces all KirbyTags in the given text with their HTML
+	 *
+	 * @param $data Data for the tags, e.g. the `kirby` instance and `parent` model
+	 * @param $debug If `true`, exceptions of a tag are thrown instead of being logged
+	 */
 	public static function parse(
 		string|null $text = null,
 		array $data = [],
-		array $options = []
+		bool $debug = false
 	): string {
-		// make sure $text is a string
 		$text ??= '';
 
 		$regex = '!
@@ -36,28 +38,27 @@ class KirbyTags
             \))                     # end of capturing group 1
         !isx';
 
-		return preg_replace_callback($regex, function ($match) use ($data, $options) {
-			$debug = $options['debug'] ?? false;
-
+		return preg_replace_callback($regex, function (array $match) use ($data, $debug): string {
 			try {
-				return KirbyTag::parse($match[0], $data, $options)->render();
-			} catch (InvalidArgumentException $e) {
-				// stay silent in production and ignore non-existing tags
+				return KirbyTag::parse($match[0], $data)->render();
+			} catch (Exception $e) {
+				// undefined tags stay as they are, even in debug mode
 				if (
-					$debug !== true ||
+					$e instanceof InvalidArgumentException === true &&
 					Str::startsWith($e->getMessage(), 'Undefined tag type:') === true
 				) {
 					return $match[0];
 				}
 
-				throw $e;
-			} catch (Exception $e) {
 				if ($debug === true) {
 					throw $e;
 				}
 
+				// stay silent in production
+				error_log($e);
+
 				return $match[0];
 			}
-		}, $text);
+		}, $text) ?? $text;
 	}
 }

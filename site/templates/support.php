@@ -19,13 +19,13 @@ $campaign = $page->rgiveCampaign();
 <?php if ($hero || $campaign): ?>
     <section class="relative overflow-hidden lg:flex lg:min-h-[44.5rem] lg:items-center lg:py-22">
         <?php if ($hero): ?>
-            <img class="block aspect-[375/240] h-auto w-full object-cover motion-safe:in-[.js]:invisible lg:absolute lg:inset-0 lg:aspect-auto lg:h-full" src="<?= $hero->resize(1440)->url() ?>" srcset="<?= $hero->srcset('full') ?>" sizes="100vw" alt="<?= $hero->alt()->esc('attr') ?>" data-photo>
+            <img class="block aspect-[375/240] h-auto w-full object-cover motion-safe:in-[.js]:invisible lg:absolute lg:inset-0 lg:aspect-auto lg:h-full" src="<?= $hero->resize(1440)->url() ?>" srcset="<?= $hero->srcset('full') ?>" sizes="100vw" alt="<?= $hero->alt()->esc('attr') ?>" fetchpriority="high" data-photo>
         <?php endif ?>
         <?php if ($campaign): ?>
             <div class="wrapper relative flex justify-end max-lg:px-0">
                 <div class="w-full lg:w-[28rem]" data-reveal="none">
                     <?php snippet('components/rgive-goal', compact('field')) ?>
-                    <div class="rgive-embed" data-rgive-src="<?= esc($campaign) ?>" data-rgive-script="<?= esc(rtrim($site->rgive_url()->toUrl(), '/')) ?>/assets/embed.js"></div>
+                    <div class="rgive-embed relative z-1" data-rgive-src="<?= esc($campaign) ?>" data-rgive-script="<?= esc(rtrim($site->rgive_url()->toUrl(), '/')) ?>/assets/embed.js"></div>
                 </div>
             </div>
         <?php endif ?>

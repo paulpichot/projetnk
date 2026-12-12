@@ -6,9 +6,6 @@ use Kirby\Toolkit\I18n;
 use Kirby\Toolkit\Str;
 
 /**
- * @package   Kirby Cms
- * @author    Bastian Allgeier <bastian@getkirby.com>
- * @link      https://getkirby.com
  * @copyright Bastian Allgeier
  * @license   https://getkirby.com/license
  *
@@ -25,6 +22,12 @@ enum LicenseType: string
 	 * New enterprise licenses
 	 */
 	case Enterprise = 'enterprise';
+
+	/**
+	 * Develop/private installation
+	 * @since 5.5.0
+	 */
+	case Free = 'free';
 
 	/**
 	 * Invalid license codes
@@ -44,6 +47,7 @@ enum LicenseType: string
 		return match (true) {
 			static::Basic->isValidCode($code)      => static::Basic,
 			static::Enterprise->isValidCode($code) => static::Enterprise,
+			static::Free->isValidCode($code)       => static::Free,
 			static::Legacy->isValidCode($code)     => static::Legacy,
 			default                                => static::Invalid
 		};
@@ -63,19 +67,6 @@ enum LicenseType: string
 	}
 
 	/**
-	 * The expected lengths of the license code
-	 */
-	public function length(): int
-	{
-		return match ($this) {
-			static::Basic      => 38,
-			static::Enterprise => 38,
-			static::Legacy     => 39,
-			static::Invalid    => 0,
-		};
-	}
-
-	/**
 	 * A human-readable license type label
 	 */
 	public function label(): string
@@ -83,8 +74,23 @@ enum LicenseType: string
 		return match ($this) {
 			static::Basic      => 'Kirby Basic',
 			static::Enterprise => 'Kirby Enterprise',
+			static::Free       => I18n::translate('license.free.label'),
 			static::Legacy     => 'Kirby 3',
 			static::Invalid    => I18n::translate('license.unregistered.label'),
+		};
+	}
+
+	/**
+	 * The expected lengths of the license code
+	 */
+	public function length(): int
+	{
+		return match ($this) {
+			static::Basic      => 38,
+			static::Enterprise => 38,
+			static::Free       => strlen(static::Free->prefix()),
+			static::Legacy     => 39,
+			static::Invalid    => 0,
 		};
 	}
 
@@ -96,6 +102,7 @@ enum LicenseType: string
 		return match ($this) {
 			static::Basic      => 'K-BAS-',
 			static::Enterprise => 'K-ENT-',
+			static::Free       => 'FREE',
 			static::Legacy     => 'K3-PRO-',
 			static::Invalid    => null,
 		};

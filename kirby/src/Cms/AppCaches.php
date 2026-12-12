@@ -9,14 +9,14 @@ use Kirby\Exception\InvalidArgumentException;
 /**
  * AppCaches
  *
- * @package   Kirby Cms
- * @author    Bastian Allgeier <bastian@getkirby.com>
- * @link      https://getkirby.com
  * @copyright Bastian Allgeier
  * @license   https://getkirby.com/license
  */
 trait AppCaches
 {
+	/**
+	 * @var array<string, Cache>
+	 */
 	protected array $caches = [];
 
 	/**
@@ -28,7 +28,6 @@ trait AppCaches
 			return $this->caches[$key];
 		}
 
-		// get the options for this cache type
 		$options = $this->cacheOptions($key);
 
 		if ($options['active'] === false) {
@@ -40,23 +39,20 @@ trait AppCaches
 		$types = $this->extensions['cacheTypes'] ?? [];
 
 		if (array_key_exists($type, $types) === false) {
-			throw new InvalidArgumentException([
-				'key'  => 'cache.type.invalid',
-				'data' => ['type' => $type]
-			]);
+			throw new InvalidArgumentException(
+				key: 'cache.type.invalid',
+				data: ['type' => $type]
+			);
 		}
 
-		$className = $types[$type];
+		$class = $types[$type];
+		$cache = new $class($options);
 
-		// initialize the cache class
-		$cache = new $className($options);
-
-		// check if it is a usable cache object
 		if ($cache instanceof Cache === false) {
-			throw new InvalidArgumentException([
-				'key'  => 'cache.type.invalid',
-				'data' => ['type' => $type]
-			]);
+			throw new InvalidArgumentException(
+				key: 'cache.type.invalid',
+				data: ['type' => $type]
+			);
 		}
 
 		return $this->caches[$key] = $cache;
@@ -64,12 +60,14 @@ trait AppCaches
 
 	/**
 	 * Returns the cache options by key
+	 *
+	 * @return array<string, mixed>
 	 */
 	protected function cacheOptions(string $key): array
 	{
 		$options   = $this->option($this->cacheOptionsKey($key), null);
 		$options ??= $this->core()->caches()[$key] ?? false;
-
+		/** @var array|bool $options */
 		if ($options === false) {
 			return [
 				'active' => false
@@ -79,7 +77,7 @@ trait AppCaches
 		$prefix =
 			str_replace(['/', ':'], '_', $this->system()->indexUrl()) .
 			'/' .
-			str_replace('.', '/', $key);
+			str_replace(['/', '.'], ['_', '/'], $key);
 
 		$defaults = [
 			'active'    => true,
@@ -93,7 +91,7 @@ trait AppCaches
 			return $defaults;
 		}
 
-		return array_merge($defaults, $options);
+		return [...$defaults, ...$options];
 	}
 
 	/**
@@ -105,13 +103,13 @@ trait AppCaches
 	{
 		$prefixedKey = 'cache.' . $key;
 
-		if (isset($this->options[$prefixedKey])) {
+		if (isset($this->options[$prefixedKey]) === true) {
 			return $prefixedKey;
 		}
 
 		// plain keys without dots don't need further investigation
 		// since they can never be from a plugin.
-		if (strpos($key, '.') === false) {
+		if (str_contains($key, '.') === false) {
 			return $prefixedKey;
 		}
 
@@ -122,7 +120,9 @@ trait AppCaches
 		$cacheName    = implode('.', array_slice($parts, 2));
 
 		// check if such a plugin exists
-		if ($this->plugin($pluginName)) {
+		$plugin = $this->plugin($pluginName);
+
+		if ($plugin !== null) {
 			return empty($cacheName) === true ? $pluginPrefix . '.cache' : $pluginPrefix . '.cache.' . $cacheName;
 		}
 

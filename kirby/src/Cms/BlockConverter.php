@@ -5,17 +5,14 @@ namespace Kirby\Cms;
 /**
  * Converts the data from the old builder and editor fields
  * to the format supported by the new block field.
- * @since 3.9.0
- * @deprecated
  *
- * @todo block.converter remove eventually
- * @codeCoverageIgnore
- *
- * @package   Kirby Cms
- * @author    Bastian Allgeier <bastian@getkirby.com>
- * @link      https://getkirby.com
  * @copyright Bastian Allgeier GmbH
  * @license   https://getkirby.com/license
+ * @since     3.9.0
+ *
+ * @deprecated
+ * @todo block.converter remove eventually
+ * @codeCoverageIgnore
  */
 class BlockConverter
 {
@@ -25,8 +22,10 @@ class BlockConverter
 			return $params;
 		}
 
+		$ignore = array_flip(['field', 'options', 'parent', 'siblings', 'params', '_key', '_uid']);
+		$params['content'] = array_diff_key($params, $ignore);
 		$params['type']    = $params['_key'];
-		$params['content'] = $params;
+
 		unset($params['_uid']);
 
 		return $params;
@@ -41,17 +40,28 @@ class BlockConverter
 		$method = 'editor' . $params['type'];
 
 		if (method_exists(static::class, $method) === true) {
-			$params = static::$method($params);
-		} else {
-			$params = static::editorCustom($params);
+			return static::$method($params);
 		}
 
-		return $params;
+		return static::editorCustom($params);
 	}
 
+	public static function editorBlockquote(array $params): array
+	{
+		return [
+			'content' => [
+				'text' => $params['content']
+			],
+			'type' => 'quote'
+		];
+	}
+
+	/**
+	 * @param list<array> $blocks
+	 */
 	public static function editorBlocks(array $blocks = []): array
 	{
-		if (empty($blocks) === true) {
+		if ($blocks === []) {
 			return $blocks;
 		}
 
@@ -59,11 +69,11 @@ class BlockConverter
 			return $blocks;
 		}
 
-		$list = [];
-		$listStart = null;
+		$list      = [];
+		$listStart = 0;
 
 		foreach ($blocks as $index => $block) {
-			if (in_array($block['type'], ['ul', 'ol']) === true) {
+			if (in_array($block['type'], ['ul', 'ol'], true) === true) {
 				$prev = $blocks[$index - 1] ?? null;
 				$next = $blocks[$index + 1] ?? null;
 
@@ -97,25 +107,15 @@ class BlockConverter
 						$blocks[$x] = false;
 					}
 
-					$listStart = null;
-					$list = [];
+					$listStart = 0;
+					$list      = [];
 				}
 			} else {
 				$blocks[$index] = static::editorBlock($block);
 			}
 		}
 
-		return array_filter($blocks);
-	}
-
-	public static function editorBlockquote(array $params): array
-	{
-		return [
-			'content' => [
-				'text' => $params['content']
-			],
-			'type' => 'quote'
-		];
+		return array_values(array_filter($blocks));
 	}
 
 	public static function editorCode(array $params): array
@@ -132,12 +132,10 @@ class BlockConverter
 	public static function editorCustom(array $params): array
 	{
 		return [
-			'content' => array_merge(
-				$params['attrs'] ?? [],
-				[
-					'body' => $params['content'] ?? null
-				]
-			),
+			'content' => [
+				...(array)($params['attrs'] ?? []),
+				'body' => $params['content'] ?? null
+			],
 			'type' => $params['type'] ?? 'unknown'
 		];
 	}
@@ -172,14 +170,6 @@ class BlockConverter
 		return static::editorHeading($params, 'h6');
 	}
 
-	public static function editorHr(array $params): array
-	{
-		return [
-			'content' => [],
-			'type'    => 'line'
-		];
-	}
-
 	public static function editorHeading(array $params, string $level = 'h1'): array
 	{
 		return [
@@ -188,6 +178,14 @@ class BlockConverter
 				'text'  => $params['content']
 			],
 			'type' => 'heading'
+		];
+	}
+
+	public static function editorHr(array $params): array
+	{
+		return [
+			'content' => [],
+			'type'    => 'line'
 		];
 	}
 

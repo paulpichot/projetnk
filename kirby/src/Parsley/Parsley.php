@@ -2,7 +2,9 @@
 
 namespace Kirby\Parsley;
 
+use DOMComment;
 use DOMDocument;
+use DOMDocumentType;
 use DOMElement;
 use DOMNode;
 use DOMText;
@@ -13,26 +15,43 @@ use Kirby\Toolkit\Dom;
  * HTML parser to extract the best possible blocks
  * from any kind of HTML document
  *
- * @since 3.5.0
- *
- * @package   Kirby Parsley
- * @author    Bastian Allgeier <bastian@getkirby.com>,
- * @link      https://getkirby.com
  * @copyright Bastian Allgeier
  * @license   https://getkirby.com/license
+ * @since     3.5.0
  */
 class Parsley
 {
+	public static bool $useXmlExtension = true;
+
+	/**
+	 * @var array<int, array>
+	 */
 	protected array $blocks = [];
 	protected DOMDocument $doc;
 	protected Dom $dom;
+
+	/**
+	 * Inline nodes that are collected for the next block
+	 *
+	 * @var list<DOMNode>
+	 */
 	protected array $inline = [];
+
+	/**
+	 * @var list<array>
+	 */
 	protected array $marks = [];
+
+	/**
+	 * @var array<string, array>
+	 */
 	protected array $nodes = [];
 	protected Schema $schema;
-	protected array $skip = [];
 
-	public static bool $useXmlExtension = true;
+	/**
+	 * @var list<string>
+	 */
+	protected array $skip = [];
 
 	public function __construct(string $html, Schema|null $schema = null)
 	{
@@ -73,22 +92,12 @@ class Parsley
 
 	/**
 	 * Returns all detected blocks
+	 *
+	 * @return list<array>
 	 */
 	public function blocks(): array
 	{
 		return $this->blocks;
-	}
-
-	/**
-	 * Load all node rules from the schema
-	 */
-	public function createNodeRules(array $nodes): array
-	{
-		foreach ($nodes as $node) {
-			$this->nodes[$node['tag']] = $node;
-		}
-
-		return $this->nodes;
 	}
 
 	/**
@@ -104,13 +113,27 @@ class Parsley
 		foreach ($element->childNodes as $childNode) {
 			if (
 				$this->isBlock($childNode) === true ||
-				$this->containsBlock($childNode)
+				$this->containsBlock($childNode) === true
 			) {
 				return true;
 			}
 		}
 
 		return false;
+	}
+
+	/**
+	 * Load all node rules from the schema
+	 *
+	 * @return array<string, array>
+	 */
+	public function createNodeRules(array $nodes): array
+	{
+		foreach ($nodes as $node) {
+			$this->nodes[$node['tag']] = $node;
+		}
+
+		return $this->nodes;
 	}
 
 	/**
@@ -123,7 +146,7 @@ class Parsley
 	 */
 	public function endInlineBlock(): void
 	{
-		if (empty($this->inline) === true) {
+		if ($this->inline === []) {
 			return;
 		}
 
@@ -150,11 +173,8 @@ class Parsley
 	 */
 	public function fallback(Element|string $element): array|null
 	{
-		if ($fallback = $this->schema->fallback($element)) {
-			return $fallback;
-		}
-
-		return null;
+		$fallback = $this->schema->fallback($element);
+		return $fallback !== [] ? $fallback : null;
 	}
 
 	/**
@@ -193,7 +213,7 @@ class Parsley
 			}
 
 			$marks = array_column($this->marks, 'tag');
-			return in_array($element->tagName, $marks);
+			return in_array($element->tagName, $marks, true);
 		}
 
 		return false;
@@ -212,7 +232,7 @@ class Parsley
 		) {
 			$this->blocks[$lastIndex]['content']['text'] .= ' ' . $block['content']['text'];
 
-			// append
+		// append
 		} else {
 			$this->blocks[] = $block;
 		}
@@ -224,10 +244,11 @@ class Parsley
 	 */
 	public function parseNode(DOMNode $element): bool
 	{
-		$skip = ['DOMComment', 'DOMDocumentType'];
-
 		// unwanted element types
-		if (in_array(get_class($element), $skip) === true) {
+		if (
+			$element instanceof DOMComment ||
+			$element instanceof DOMDocumentType
+		) {
 			return false;
 		}
 
@@ -241,23 +262,20 @@ class Parsley
 
 		// known block nodes
 		if ($this->isBlock($element) === true) {
-			/**
-			 * @var DOMElement $element
-			 */
-			if ($parser = ($this->nodes[$element->tagName]['parse'] ?? null)) {
+			/** @var DOMElement $element */
+			if ($parser = $this->nodes[$element->tagName]['parse'] ?? null) {
 				if ($result = $parser(new Element($element, $this->marks))) {
 					$this->blocks[] = $result;
 				}
 			}
+
 			return true;
 		}
 
 		// has only unknown children (div, etc.)
 		if ($this->containsBlock($element) === false) {
-			/**
-			 * @var DOMElement $element
-			 */
-			if (in_array($element->tagName, $this->skip) === true) {
+			/** @var DOMElement $element */
+			if (in_array($element->tagName, $this->skip, true) === true) {
 				return false;
 			}
 
@@ -270,7 +288,7 @@ class Parsley
 			// wrapper elements should never be converted
 			// to a simple fallback block. Their children
 			// have to be parsed individually.
-			if (in_array($element->tagName, $wrappers) === false) {
+			if (in_array($element->tagName, $wrappers, true) === false) {
 				$node = new Element($element, $this->marks);
 
 				if ($block = $this->fallback($node)) {

@@ -26,7 +26,7 @@ Kirby::plugin('projetnk/launch', [
                             return $soon;
                         }
                         $target = page($path);
-                        $open = ['legal', 'cookies', 'confirmation'];
+                        $open = ['legal', 'confirmation'];
                         if ($target && !in_array($target->intendedTemplate()->name(), $open)) {
                             return go('/', 302);
                         }

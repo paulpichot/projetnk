@@ -13,7 +13,9 @@ use Kirby\Cms\User;
 use Kirby\Exception\InvalidArgumentException;
 use Kirby\Exception\LogicException;
 use Kirby\Exception\NotFoundException;
+use Kirby\Toolkit\A;
 use Kirby\Toolkit\Str;
+use Stringable;
 
 /**
  * The `Uuid` classes provide an interface to connect
@@ -22,44 +24,54 @@ use Kirby\Toolkit\Str;
  * It also provides methods to cache these connections
  * for faster lookup.
  *
- * ```
+ * ```php
  * // get UUID string
  * $model->uuid()->toString();
  *
  * // get model from an UUID string
- * Uuid::for('page://HhX1YtRR2ImG6h4')->model();
+ * Uuid::from('page://HhX1YtRR2ImG6h4')->model();
  *
  * // cache actions
  * $model->uuid()->populate();
  * $model->uuid()->clear();
  * ```
- * @since 3.8.0
  *
- * @package   Kirby Uuid
- * @author    Nico Hoffmann <nico@getkirby.com>
- * @link      https://getkirby.com
  * @copyright Bastian Allgeier
  * @license   https://getkirby.com/license
+ * @since     3.8.0
+ *
+ * @template TModel of Identifiable
  */
-abstract class Uuid
+abstract class Uuid implements Stringable
 {
-	protected const TYPE = 'uuid';
+	protected const string TYPE = 'uuid';
 
 	/**
 	 * Customizable callback function for generating new ID strings instead
 	 * of `Str::random()`. Receives length of string as parameter.
+	 *
+	 * @var (Closure(int): string)|null
 	 */
 	public static Closure|null $generator = null;
 
 	/**
 	 * Collection that is likely to contain the model and
 	 * that will be checked first to speed up the lookup
+	 *
+	 * @var Collection<TModel>|null
 	 */
 	public Collection|null $context;
 
+	/**
+	 * @var TModel|null
+	 */
 	public Identifiable|null $model;
 	public Uri $uri;
 
+	/**
+	 * @param TModel|null $model
+	 * @param Collection<TModel>|null $context
+	 */
 	public function __construct(
 		string|null $uuid = null,
 		Identifiable|null $model = null,
@@ -67,9 +79,10 @@ abstract class Uuid
 	) {
 		// throw exception when globally disabled
 		if (Uuids::enabled() === false) {
-			throw new LogicException('UUIDs have been disabled via the `content.uuid` config option.');
+			throw new LogicException(
+				message: 'UUIDs have been disabled via the `content.uuid` config option.'
+			);
 		}
-
 
 		$this->context = $context;
 		$this->model   = $model;
@@ -83,7 +96,9 @@ abstract class Uuid
 			// in the rare case that both model and ID string
 			// got passed, make sure they match
 			if ($uuid && $uuid !== $this->uri->toString()) {
-				throw new LogicException('UUID: can\'t create new instance from both model and UUID string that do not match');
+				throw new LogicException(
+					message: 'UUID: can\'t create new instance from both model and UUID string that do not match'
+				);
 			}
 		} elseif ($uuid) {
 			$this->uri = new Uri($uuid);
@@ -91,21 +106,18 @@ abstract class Uuid
 	}
 
 	/**
-	 * Removes the current UUID from cache,
-	 * recursively including all children if needed
+	 * @see self::toString()
 	 */
-	public function clear(bool $recursive = false): bool
+	public function __toString(): string
 	{
-		// For all models with children: if $recursive,
-		// also clear UUIDs from cache for all children
-		if ($recursive === true && $model = $this->model()) {
-			if (method_exists($model, 'children') === true) {
-				foreach ($model->children() as $child) {
-					$child->uuid()->clear(true);
-				}
-			}
-		}
+		return $this->toString();
+	}
 
+	/**
+	 * Removes the current UUID from cache
+	 */
+	public function clear(): bool
+	{
 		if ($key = $this->key()) {
 			return Uuids::cache()->remove($key);
 		}
@@ -118,6 +130,8 @@ abstract class Uuid
 	 * collection, which takes priority when looking
 	 * up the UUID/model from index
 	 * @internal
+	 *
+	 * @return Generator<TModel>
 	 */
 	final public function context(): Generator
 	{
@@ -129,11 +143,15 @@ abstract class Uuid
 	 * to identifiable model object;
 	 * implemented on child classes
 	 *
+	 * @return TModel|null
+	 *
 	 * @codeCoverageIgnore
 	 */
 	protected function findByCache(): Identifiable|null
 	{
-		throw new LogicException('UUID class needs to implement the ::findByCache() method');
+		throw new LogicException(
+			message: 'UUID class needs to implement the ::findByCache() method'
+		);
 	}
 
 	/**
@@ -141,55 +159,28 @@ abstract class Uuid
 	 * and returns the identifiable model object;
 	 * implemented on child classes
 	 *
+	 * @return TModel|null
+	 *
 	 * @codeCoverageIgnore
 	 */
 	protected function findByIndex(): Identifiable|null
 	{
-		throw new LogicException('UUID class needs to implement the ::findByIndex() method');
+		throw new LogicException(
+			message: 'UUID class needs to implement the ::findByIndex() method'
+		);
 	}
 
 	/**
-	 * Shorthand to create instance
-	 * by passing either UUID or model
+	 * Creates a UUID object for a model object
 	 */
 	final public static function for(
-		string|Identifiable $seed,
+		Identifiable $seed,
 		Collection|null $context = null
 	): static|null {
-		// if globally disabled, return null
 		if (Uuids::enabled() === false) {
 			return null;
 		}
 
-		// for UUID string
-		if (is_string($seed) === true) {
-			if ($uri = Str::before($seed, '://')) {
-				return match ($uri) {
-					'page'   => new PageUuid(uuid: $seed, context: $context),
-					'file'   => new FileUuid(uuid: $seed, context: $context),
-					'site'   => new SiteUuid(uuid: $seed, context: $context),
-					'user'   => new UserUuid(uuid: $seed, context: $context),
-					// TODO: activate for uuid-block-structure-support
-					// 'block'  => new BlockUuid(uuid: $seed, context: $context),
-					// 'struct' => new StructureUuid(uuid: $seed, context: $context),
-					default  => throw new InvalidArgumentException('Invalid UUID URI: ' . $seed)
-				};
-			}
-
-			// permalinks
-			if ($url = Str::after($seed, '/@/')) {
-				$parts = explode('/', $url);
-
-				return static::for(
-					$parts[0] . '://' . $parts[1],
-					$context
-				);
-			}
-
-			throw new InvalidArgumentException('Invalid UUID string: ' . $seed);
-		}
-
-		// for model object
 		return match (true) {
 			$seed instanceof Page
 				=> new PageUuid(model: $seed, context: $context),
@@ -204,9 +195,47 @@ abstract class Uuid
 			// 	=> new BlockUuid(model: $seed, context: $context),
 			// $seed instanceof StructureObject
 			// 	=> new StructureUuid(model: $seed, context: $context),
-			default
-			=> throw new InvalidArgumentException('UUID not supported for: ' . get_class($seed))
+			default => throw new InvalidArgumentException(
+				message: 'UUID not supported for: ' . $seed::class
+			)
 		};
+	}
+
+	/**
+	 * Creates a UUID object from a UUID string
+	 * @since 6.0.0
+	 */
+	final public static function from(
+		string $uuid,
+		string|array|null $type = null,
+		Collection|null $context = null
+	): static|null {
+		if (Uuids::enabled() === false) {
+			return null;
+		}
+
+		if ($type !== null && static::is($uuid, $type) === false) {
+			return null;
+		}
+
+		if ($scheme = Str::before($uuid, '://')) {
+			return match ($scheme) {
+				'page'   => new PageUuid(uuid: $uuid, context: $context),
+				'file'   => new FileUuid(uuid: $uuid, context: $context),
+				'site'   => new SiteUuid(uuid: $uuid, context: $context),
+				'user'   => new UserUuid(uuid: $uuid, context: $context),
+				// TODO: activate for uuid-block-structure-support
+				// 'block'  => new BlockUuid(uuid: $uuid, context: $context),
+				// 'struct' => new StructureUuid(uuid: $uuid, context: $context),
+				default  => throw new InvalidArgumentException(
+					message: 'Invalid UUID type "' . $scheme . '" in ' . $uuid
+				)
+			};
+		}
+
+		throw new InvalidArgumentException(
+			message: 'Invalid UUID string: ' . $uuid
+		);
 	}
 
 	/**
@@ -228,7 +257,7 @@ abstract class Uuid
 			return Str::uuid();
 		}
 
-		return Str::random($length, 'alphaNum');
+		return Str::lower(Str::random($length, 'alphaNum'));
 	}
 
 	/**
@@ -254,7 +283,7 @@ abstract class Uuid
 	 * into one iterator
 	 * @internal
 	 *
-	 * @return \Generator|\Kirby\Uuid\Identifiable[]
+	 * @return Generator<string, TModel>
 	 */
 	final public function indexes(): Generator
 	{
@@ -268,14 +297,16 @@ abstract class Uuid
 	 */
 	final public static function is(
 		string $string,
-		string|null $type = null
+		string|array|null $type = null
 	): bool {
 		// always return false when UUIDs have been disabled
 		if (Uuids::enabled() === false) {
 			return false;
 		}
 
-		$type  ??= implode('|', Uri::$schemes);
+		// use all available schemes by default
+		$type  ??= Uri::$schemes;
+		$type    = implode('|', A::wrap($type));
 		$pattern = sprintf('!^(%s)://(.*)!', $type);
 
 		if (preg_match($pattern, $string, $matches) !== 1) {
@@ -303,6 +334,8 @@ abstract class Uuid
 
 	/**
 	 * Returns key for cache entry
+	 *
+	 * @return ($generate is true ? string : string|null)
 	 */
 	public function key(bool $generate = false): string|null
 	{
@@ -326,7 +359,8 @@ abstract class Uuid
 	 * Tries to find the identifiable model in cache
 	 * or index and returns the object
 	 *
-	 * @param bool $lazy If `true`, only lookup from cache
+	 * @param $lazy If `true`, only lookup from cache
+	 * @return TModel|null
 	 */
 	public function model(bool $lazy = false): Identifiable|null
 	{
@@ -338,20 +372,28 @@ abstract class Uuid
 			return $this->model;
 		}
 
-		if ($lazy === false) {
-			if (App::instance()->option('content.uuid.index') === false) {
-				throw new NotFoundException('Model for UUID ' . $this->uri->toString() . ' could not be found without searching in the site index');
+		if ($lazy === true) {
+			return null;
+		}
+
+		if (App::instance()->option('content.uuid.index') === false) {
+			if (App::instance()->option('debug') === true) {
+				throw new NotFoundException(
+					message: 'Model for UUID ' . $this->uri->toString() . ' could not be found without searching in the site index'
+				);
 			}
 
-			if ($this->model = $this->findByIndex()) {
-				// lazily fill cache by writing to cache
-				// whenever looked up from index to speed
-				// up future lookups of the same UUID
-				// also force to update value again if it is already cached
-				$this->populate($this->isCached());
+			return null;
+		}
 
-				return $this->model;
-			}
+		if ($this->model = $this->findByIndex()) {
+			// lazily fill cache by writing to cache
+			// whenever looked up from index to speed
+			// up future lookups of the same UUID
+			// also force to update value again if it is already cached
+			$this->populate($this->isCached());
+
+			return $this->model;
 		}
 
 		return null;
@@ -394,18 +436,41 @@ abstract class Uuid
 	}
 
 	/**
+	 * Returns the URL of the model, including the query and fragment
+	 * @since 5.1.0
+	 */
+	public function toUrl(): string|null
+	{
+		$model = $this->model();
+
+		if ($model === null || method_exists($model, 'url') === false) {
+			return null;
+		}
+
+		$url  = $model->url();
+		$url .= $this->uri->query()->toString(true);
+
+		if ($this->uri->hasFragment() === true) {
+			$url .= '#' . $this->uri->fragment();
+		}
+
+		return $url;
+	}
+
+	/**
+	 * Returns the type of the UUID
+	 * @since 6.0.0
+	 */
+	public function type(): string
+	{
+		return static::TYPE;
+	}
+
+	/**
 	 * Returns value to be stored in cache
 	 */
 	public function value(): string|array
 	{
 		return $this->model()->id();
-	}
-
-	/**
-	 * @see ::render
-	 */
-	public function __toString(): string
-	{
-		return $this->toString();
 	}
 }

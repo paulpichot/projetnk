@@ -3,7 +3,13 @@
 namespace Kirby\Cms;
 
 use Closure;
+use Exception as GlobalException;
 use Generator;
+use Kirby\Api\Api;
+use Kirby\Blueprint\Blueprint;
+use Kirby\Cms\App\Resolver;
+use Kirby\Content\Storage;
+use Kirby\Content\VersionCache;
 use Kirby\Data\Data;
 use Kirby\Email\Email as BaseEmail;
 use Kirby\Exception\ErrorPageException;
@@ -20,19 +26,23 @@ use Kirby\Http\Route;
 use Kirby\Http\Router;
 use Kirby\Http\Uri;
 use Kirby\Http\Visitor;
-use Kirby\Session\AutoSession;
+use Kirby\Panel\Panel;
 use Kirby\Session\Session;
+use Kirby\Session\Sessions;
 use Kirby\Template\Snippet;
+use Kirby\Template\Stack;
 use Kirby\Template\Template;
 use Kirby\Text\KirbyTag;
 use Kirby\Text\KirbyTags;
 use Kirby\Toolkit\A;
+use Kirby\Toolkit\Collection;
 use Kirby\Toolkit\Config;
 use Kirby\Toolkit\Controller;
 use Kirby\Toolkit\LazyValue;
 use Kirby\Toolkit\Locale;
 use Kirby\Toolkit\Str;
 use Kirby\Uuid\Uuid;
+use Kirby\Uuid\Uuids;
 use Throwable;
 
 /**
@@ -42,9 +52,6 @@ use Throwable;
  * aspects of your site, like the options, urls,
  * roots, languages, roles, etc.
  *
- * @package   Kirby Cms
- * @author    Bastian Allgeier <bastian@getkirby.com>
- * @link      https://getkirby.com
  * @copyright Bastian Allgeier
  * @license   https://getkirby.com/license
  */
@@ -56,11 +63,14 @@ class App
 	use AppTranslations;
 	use AppUsers;
 
-	public const CLASS_ALIAS = 'kirby';
+	public const string CLASS_ALIAS = 'kirby';
 
 	protected static App|null $instance = null;
 	protected static string|null $version = null;
 
+	/**
+	 * @var array<string, mixed>
+	 */
 	public array $data = [];
 
 	protected Api|null $api = null;
@@ -68,35 +78,53 @@ class App
 	protected Core $core;
 	protected Language|null $defaultLanguage = null;
 	protected Environment|null $environment = null;
+	protected Events $events;
 	protected Language|null $language = null;
 	protected Languages|null $languages = null;
-	protected ContentLocks|null $locks = null;
 	protected bool|null $multilang = null;
 	protected string|null $nonce = null;
+
+	/**
+	 * @var array<string, mixed>
+	 */
 	protected array $options;
+	protected Panel|null $panel = null;
 	protected string|null $path = null;
+
+	/**
+	 * @var array<string, mixed>
+	 */
+	protected array $propertyData;
 	protected Request|null $request = null;
 	protected Responder|null $response = null;
 	protected Roles|null $roles = null;
 	protected Ingredients $roots;
-	protected array|null $routes = null;
 	protected Router|null $router = null;
-	protected AutoSession|null $sessionHandler = null;
+	protected array|null $routes = null;
+	protected Sessions|null $sessions = null;
 	protected Site|null $site = null;
 	protected System|null $system = null;
 	protected Ingredients $urls;
 	protected Visitor|null $visitor = null;
 
-	protected array $propertyData;
-
 	/**
 	 * Creates a new App instance
 	 *
-	 * @param bool $setInstance If false, the instance won't be set globally
+	 * @param $setInstance If false, the instance won't be set globally
 	 */
 	public function __construct(array $props = [], bool $setInstance = true)
 	{
-		$this->core = new Core($this);
+		$this->core   = new Core($this);
+		$this->events = new Events($this);
+
+		// start with fresh caches
+		Blueprint::reset();
+		Snippet::$cache = [];
+		Stack::reset();
+		VersionCache::reset();
+
+		// reset the UUIDs option cache
+		Uuids::$enabled = null;
 
 		// register all roots to be able to load stuff afterwards
 		$this->bakeRoots($props['roots'] ?? []);
@@ -128,13 +156,12 @@ class App
 		// configurable properties
 		$this->setLanguages($props['languages'] ?? null);
 		$this->setRoles($props['roles'] ?? null);
-		$this->setSite($props['site'] ?? null);
 		$this->setUser($props['user'] ?? null);
 		$this->setUsers($props['users'] ?? null);
 
 		// set the singleton
 		if (static::$instance === null || $setInstance === true) {
-			static::$instance = ModelWithContent::$kirby = Model::$kirby =  $this;
+			static::$instance = ModelWithContent::$kirby = $this;
 		}
 
 		// setup the I18n class with the translation loader
@@ -146,6 +173,11 @@ class App
 		$this->extensionsFromPlugins();
 		$this->extensionsFromOptions();
 		$this->extensionsFromFolders();
+
+		// must be set after the extensions are loaded.
+		// the default storage instance must be defined
+		// and the App::$instance singleton needs to be set
+		$this->setSite($props['site'] ?? null);
 
 		// trigger hook for use in plugins
 		$this->trigger('system.loadPlugins:after');
@@ -178,7 +210,7 @@ class App
 	/**
 	 * Returns the Api instance
 	 *
-	 * @internal
+	 * @unstable
 	 */
 	public function api(): Api
 	{
@@ -190,59 +222,40 @@ class App
 		$extensions = $this->extensions['api'] ?? [];
 		$routes     = (include $root . '/routes.php')($this);
 
-		$api = [
+		return $this->api = new Api([
 			'debug'          => $this->option('debug', false),
 			'authentication' => $extensions['authentication'] ?? include $root . '/authentication.php',
-			'data'           => $extensions['data']           ?? [],
-			'collections'    => array_merge($extensions['collections'] ?? [], include $root . '/collections.php'),
-			'models'         => array_merge($extensions['models']      ?? [], include $root . '/models.php'),
-			'routes'         => array_merge($routes, $extensions['routes'] ?? []),
+			'data'           => $extensions['data'] ?? [],
+			'collections'    => [
+				...$extensions['collections'] ?? [],
+				...include $root . '/collections.php'
+			],
+			'models'         => [
+				...$extensions['models'] ?? [],
+				...include $root . '/models.php'
+			],
+			'routes'         => [
+				...$routes,
+				...$extensions['routes'] ?? []
+			],
 			'kirby'          => $this,
-		];
-
-		return $this->api = new Api($api);
+		]);
 	}
 
 	/**
 	 * Applies a hook to the given value
 	 *
-	 * @param string $name Full event name
-	 * @param array $args Associative array of named event arguments
-	 * @param string $modify Key in $args that is modified by the hooks
-	 * @param \Kirby\Cms\Event|null $originalEvent Event object (internal use)
+	 * @param $name Full event name
+	 * @param $args Associative array of named arguments
+	 * @param $modify Key in $args that is modified by the hooks (default: first argument)
 	 * @return mixed Resulting value as modified by the hooks
 	 */
 	public function apply(
 		string $name,
 		array $args,
-		string $modify,
-		Event|null $originalEvent = null
+		string|null $modify = null
 	): mixed {
-		$event = $originalEvent ?? new Event($name, $args);
-
-		if ($functions = $this->extension('hooks', $name)) {
-			foreach ($functions as $function) {
-				// bind the App object to the hook
-				$newValue = $event->call($this, $function);
-
-				// update value if one was returned
-				if ($newValue !== null) {
-					$event->updateArgument($modify, $newValue);
-				}
-			}
-		}
-
-		// apply wildcard hooks if available
-		$nameWildcards = $event->nameWildcards();
-		if ($originalEvent === null && count($nameWildcards) > 0) {
-			foreach ($nameWildcards as $nameWildcard) {
-				// the $event object is passed by reference
-				// and will be modified down the chain
-				$this->apply($nameWildcard, $event->arguments(), $modify, $event);
-			}
-		}
-
-		return $event->argument($modify);
+		return $this->events->apply($name, $args, $modify);
 	}
 
 	/**
@@ -271,7 +284,10 @@ class App
 
 				// move the option to the plugin option array
 				// don't overwrite nested arrays completely but merge them
-				$this->options[$plugin] = array_replace_recursive($this->options[$plugin], [$option => $value]);
+				$this->options[$plugin] = array_replace_recursive(
+					$this->options[$plugin],
+					[$option => $value]
+				);
 				unset($this->options[$key]);
 			}
 		}
@@ -287,7 +303,7 @@ class App
 	 */
 	protected function bakeRoots(array|null $roots = null): static
 	{
-		$roots = array_merge($this->core->roots(), (array)$roots);
+		$roots = [...$this->core->roots(), ...$roots ?? []];
 		$this->roots = Ingredients::bake($roots);
 		return $this;
 	}
@@ -299,13 +315,15 @@ class App
 	 */
 	protected function bakeUrls(array|null $urls = null): static
 	{
-		$urls = array_merge($this->core->urls(), (array)$urls);
+		$urls = [...$this->core->urls(), ...$urls ?? []];
 		$this->urls = Ingredients::bake($urls);
 		return $this;
 	}
 
 	/**
 	 * Returns all available blueprints for this installation
+	 *
+	 * @return list<string>
 	 */
 	public function blueprints(string $type = 'pages'): array
 	{
@@ -318,9 +336,18 @@ class App
 			}
 		}
 
-		foreach (glob($this->root('blueprints') . '/' . $type . '/*.yml') as $blueprint) {
-			$name = F::name($blueprint);
-			$blueprints[$name] = $name;
+		try {
+			// protect against path traversal attacks
+			$root     = $this->root('blueprints') . '/' . $type;
+			$realpath = Dir::realpath($root, $this->root('blueprints'));
+
+			foreach (glob($realpath . '/*.yml') as $blueprint) {
+				$name = F::name($blueprint);
+				$blueprints[$name] = $name;
+			}
+		} catch (GlobalException) {
+			// if the realpath operation failed, the following glob was skipped,
+			// keeping just the blueprints from extensions
 		}
 
 		ksort($blueprints);
@@ -342,7 +369,7 @@ class App
 	 * Creates an instance with the same
 	 * initial properties
 	 *
-	 * @param bool $setInstance If false, the instance won't be set globally
+	 * @param $setInstance If false, the instance won't be set globally
 	 */
 	public function clone(array $props = [], bool $setInstance = true): static
 	{
@@ -359,18 +386,18 @@ class App
 	 * by name. All relevant dependencies are
 	 * automatically injected
 	 *
-	 * @return \Kirby\Toolkit\Collection|null
-	 * @todo 5.0 Add return type declaration
+	 * @return Collection|null
+	 * @todo 8.0 Add return type declaration
 	 */
 	public function collection(string $name, array $options = [])
 	{
-		return $this->collections()->get($name, array_merge($options, [
+		return $this->collections()->get($name, [
+			...$options,
 			'kirby' => $this,
 			'site'  => $site = $this->site(),
 			'pages' => new LazyValue(fn () => $site->children()),
 			'users' => new LazyValue(fn () => $this->users())
-
-		]));
+		]);
 	}
 
 	/**
@@ -383,8 +410,6 @@ class App
 
 	/**
 	 * Returns a core component
-	 *
-	 * @internal
 	 */
 	public function component(string $name): mixed
 	{
@@ -393,8 +418,6 @@ class App
 
 	/**
 	 * Returns the content extension
-	 *
-	 * @internal
 	 */
 	public function contentExtension(): string
 	{
@@ -403,8 +426,6 @@ class App
 
 	/**
 	 * Returns files that should be ignored when scanning folders
-	 *
-	 * @internal
 	 */
 	public function contentIgnore(): array
 	{
@@ -415,17 +436,27 @@ class App
 	 * Generates a non-guessable token based on model
 	 * data and a configured salt
 	 *
-	 * @param mixed $model Object to pass to the salt callback if configured
-	 * @param string $value Model data to include in the generated token
+	 * @param $model Object to pass to the salt callback if configured
+	 * @param $value Model data to include in the generated token
 	 */
-	public function contentToken(mixed $model, string $value): string
+	public function contentToken(object|null $model, string $value): string
 	{
-		if (method_exists($model, 'root') === true) {
-			$default = $model->root();
-		} else {
-			$default = $this->root('content');
+		$default = $this->root('content');
+		$default = realpath($default) ?: $default;
+
+		if ($model !== null && method_exists($model, 'id') === true) {
+			$default .= '/' . $model->id();
 		}
 
+		// The content path is used as the default salt intentionally: there is
+		// no install step during which a random salt could be generated and
+		// persisted. Kirby goes live the moment files are present on the server,
+		// so there is no defined point at which to write a one-time secret.
+		// Config files are typically kept in version control and cannot be
+		// written by the system without causing merge conflicts. No value in
+		// $_SERVER is both universally available across hosting environments and
+		// stable enough to serve as a salt. Sites with security requirements
+		// must set the content.salt option to a secret random value.
 		$salt = $this->option('content.salt', $default);
 
 		if ($salt instanceof Closure) {
@@ -438,32 +469,35 @@ class App
 	/**
 	 * Calls a page controller by name
 	 * and with the given arguments
+	 *
+	 * @return array<string, mixed>
 	 */
 	public function controller(
 		string $name,
 		array $arguments = [],
 		string $contentType = 'html'
 	): array {
-		$name = basename(strtolower($name));
+		$name = strtolower($name);
+		$data = [];
 
-		if ($controller = $this->controllerLookup($name, $contentType)) {
-			return (array)$controller->call($this, $arguments);
+		// always use the site controller as defaults, if available
+		// (unless the controller is a snippet controller)
+		if (strpos($name, '/') === false) {
+			$site   = $this->controllerLookup('site', $contentType);
+			$site ??= $this->controllerLookup('site');
+			$data   = (array)$site?->call($this, $arguments);
 		}
 
-		if ($contentType !== 'html') {
-			// no luck for a specific representation controller?
-			// let's try the html controller instead
-			if ($controller = $this->controllerLookup($name)) {
-				return (array)$controller->call($this, $arguments);
-			}
-		}
+		// try to find a specific representation controller
+		$controller   = $this->controllerLookup($name, $contentType);
+		// no luck for a specific representation controller?
+		// let's try the html controller instead
+		$controller ??= $this->controllerLookup($name);
 
-		// still no luck? Let's take the site controller
-		if ($controller = $this->controllerLookup('site')) {
-			return (array)$controller->call($this, $arguments);
-		}
-
-		return [];
+		return [
+			...$data,
+			...(array)$controller?->call($this, $arguments)
+		];
 	}
 
 	/**
@@ -473,12 +507,16 @@ class App
 		string $name,
 		string $contentType = 'html'
 	): Controller|null {
-		if ($contentType !== null && $contentType !== 'html') {
+		if ($contentType !== 'html') {
 			$name .= '.' . $contentType;
 		}
 
 		// controller from site root
-		$controller   = Controller::load($this->root('controllers') . '/' . $name . '.php');
+		$controller = Controller::load(
+			file: $this->root('controllers') . '/' . $name . '.php',
+			in:   $this->root('controllers')
+		);
+
 		// controller from extension
 		$controller ??= $this->extension('controllers', $name);
 
@@ -506,7 +544,7 @@ class App
 	 * Checks/returns a CSRF token
 	 * @since 3.7.0
 	 *
-	 * @param string|null $check Pass a token here to compare it to the one in the session
+	 * @param $check Pass a token here to compare it to the one in the session
 	 * @return string|bool Either the token or a boolean check result
 	 */
 	public function csrf(string|null $check = null): string|bool
@@ -563,8 +601,10 @@ class App
 	 */
 	public static function destroy(): void
 	{
-		static::$plugins  = [];
-		static::$instance = null;
+		static::$plugins         = [];
+		static::$instance        = null;
+		ModelWithContent::$kirby = null;
+		Language::$kirby         = null;
 	}
 
 	/**
@@ -575,22 +615,26 @@ class App
 		$languages = $this->languages();
 		$visitor   = $this->visitor();
 
-		foreach ($visitor->acceptedLanguages() as $acceptedLang) {
-			$closure = function ($language) use ($acceptedLang) {
-				$languageLocale = $language->locale(LC_ALL);
-				$acceptedLocale = $acceptedLang->locale();
+		foreach ($visitor->acceptedLanguages() as $accepted) {
+			$code   = $accepted->code();
+			$locale = $accepted->locale();
 
-				return $languageLocale === $acceptedLocale ||
-					$acceptedLocale === Str::substr($languageLocale, 0, 2);
-			};
+			$match = fn (Language $language, int $precision) =>
+				Str::substr($language->locale(LC_ALL), 0, $precision) ===
+				Str::substr($locale, 0, $precision);
 
-			if ($language = $languages->filter($closure)?->first()) {
+			// Find exact locale matches (e.g. en_GB => en_GB)
+			if ($language = $languages->filter(fn ($language) => $match($language, 5))->first()) {
 				return $language;
 			}
-		}
 
-		foreach ($visitor->acceptedLanguages() as $acceptedLang) {
-			if ($language = $languages->findBy('code', $acceptedLang->code())) {
+			// Find exact code matches
+			if ($language = $languages->findBy('code', $code)) {
+				return $language;
+			}
+
+			// Find broad locale matches (e.g. en_GB => en)
+			if ($language = $languages->filter(fn ($language) => $match($language, 2))->first()) {
 				return $language;
 			}
 		}
@@ -599,7 +643,8 @@ class App
 	}
 
 	/**
-	 * Returns the Email singleton
+	 * Creates a new email from a preset and/or props
+	 * and sends it (unless in debug mode)
 	 */
 	public function email(mixed $preset = [], array $props = []): BaseEmail
 	{
@@ -627,9 +672,9 @@ class App
 		bool $drafts = true
 	): File|null {
 		// find by global UUID
-		if (Uuid::is($path, 'file') === true) {
-			// prefer files of parent, when parent given
-			return Uuid::for($path, $parent?->files())->model();
+		// and prefer files of parent, when parent given
+		if ($uuid = Uuid::from($path, 'file', $parent?->files())) {
+			return $uuid->model();
 		}
 
 		$parent ??= $this->site();
@@ -693,7 +738,7 @@ class App
 	/**
 	 * Returns the current App instance
 	 *
-	 * @param bool $lazy If `true`, the instance is only returned if already existing
+	 * @param $lazy If `true`, the instance is only returned if already existing
 	 * @psalm-return ($lazy is false ? static : static|null)
 	 */
 	public static function instance(
@@ -715,7 +760,7 @@ class App
 	 * Takes almost any kind of input and
 	 * tries to convert it into a valid response
 	 *
-	 * @internal
+	 * @unstable
 	 */
 	public function io(mixed $input): Response
 	{
@@ -724,12 +769,11 @@ class App
 
 		// any direct exception will be turned into an error page
 		if ($input instanceof Throwable) {
-			if ($input instanceof Exception) {
-				$code = $input->getHttpCode();
-			} else {
-				$code = $input->getCode();
-			}
 			$message = $input->getMessage();
+			$code    = match (true) {
+				$input instanceof Exception => $input->getHttpCode(),
+				default                     => $input->getCode()
+			};
 
 			if ($code < 400 || $code > 599) {
 				$code = 500;
@@ -739,7 +783,7 @@ class App
 				return $response->code($code)->send($errorPage->render([
 					'errorCode'    => $code,
 					'errorMessage' => $message,
-					'errorType'    => get_class($input)
+					'errorType'    => $input::class
 				]));
 			}
 
@@ -764,18 +808,7 @@ class App
 
 		// Responses
 		if ($input instanceof Response) {
-			$data = $input->toArray();
-
-			// inject headers from the global response configuration
-			// lazily (only if they are not already set);
-			// the case-insensitive nature of headers will be
-			// handled by PHP's `header()` function
-			$data['headers'] = array_merge(
-				$response->headers(),
-				$data['headers']
-			);
-
-			return new Response($data);
+			return $response->send($input);
 		}
 
 		// Pages
@@ -811,15 +844,25 @@ class App
 			return $response->json($input)->send();
 		}
 
-		throw new InvalidArgumentException('Unexpected input');
+		throw new InvalidArgumentException(
+			message: 'Unexpected input'
+		);
+	}
+
+	/**
+	 * Checks if CORS support is enabled
+	 * @since 5.2.0
+	 */
+	public function isCorsEnabled(): bool
+	{
+		return $this->option('cors', false) !== false;
 	}
 
 	/**
 	 * Renders a single KirbyTag with the given attributes
 	 *
-	 * @internal
-	 * @param string|array $type Tag type or array with all tag arguments
-	 *                           (the key of the first element becomes the type)
+	 * @param $type Tag type or array with all tag arguments
+	 *             (the key of the first element becomes the type)
 	 */
 	public function kirbytag(
 		string|array $type,
@@ -844,37 +887,38 @@ class App
 		$data['site']   ??= $data['kirby']->site();
 		$data['parent'] ??= $data['site']->page();
 
-		return (new KirbyTag($type, $value, $attr, $data, $this->options))->render();
+		return (new KirbyTag($type, $value, $attr, $data))->render();
 	}
 
 	/**
-	 * KirbyTags Parser
-	 *
-	 * @internal
+	 * Parses and resolves KirbyTags in text
 	 */
-	public function kirbytags(string|null $text = null, array $data = []): string
-	{
+	public function kirbytags(
+		string|null $text = null,
+		array $data = []
+	): string {
 		$data['kirby']  ??= $this;
 		$data['site']   ??= $data['kirby']->site();
 		$data['parent'] ??= $data['site']->page();
 
 		$options = $this->options;
+		$debug   = ($options['debug'] ?? false) === true;
 
-		$text = $this->apply('kirbytags:before', compact('text', 'data', 'options'), 'text');
-		$text = KirbyTags::parse($text, $data, $options);
-		$text = $this->apply('kirbytags:after', compact('text', 'data', 'options'), 'text');
+		$text = $this->apply('kirbytags:before', compact('text', 'data', 'options'));
+		$text = KirbyTags::parse($text, $data, debug: $debug);
+		$text = $this->apply('kirbytags:after', compact('text', 'data', 'options'));
 
 		return $text;
 	}
 
 	/**
 	 * Parses KirbyTags first and Markdown afterwards
-	 *
-	 * @internal
 	 */
-	public function kirbytext(string|null $text = null, array $options = []): string
-	{
-		$text = $this->apply('kirbytext:before', compact('text'), 'text');
+	public function kirbytext(
+		string|null $text = null,
+		array $options = []
+	): string {
+		$text = $this->apply('kirbytext:before', compact('text'));
 		$text = $this->kirbytags($text, $options);
 		$text = $this->markdown($text, $options['markdown'] ?? []);
 
@@ -882,7 +926,7 @@ class App
 			$text = $this->smartypants($text);
 		}
 
-		$text = $this->apply('kirbytext:after', compact('text'), 'text');
+		$text = $this->apply('kirbytext:after', compact('text'));
 
 		return $text;
 	}
@@ -905,9 +949,8 @@ class App
 	}
 
 	/**
-	 * Returns the current language code
-	 *
-	 * @internal
+	 * Returns the code of a language by code or shortcut
+	 * (`default`, `current`); defaults to the current language
 	 */
 	public function languageCode(string|null $languageCode = null): string|null
 	{
@@ -925,7 +968,10 @@ class App
 		}
 
 		if ($this->languages !== null) {
-			return $clone === true ? clone $this->languages : $this->languages;
+			return match($clone) {
+				true  => clone $this->languages,
+				false => $this->languages
+			};
 		}
 
 		return $this->languages = Languages::load();
@@ -940,25 +986,17 @@ class App
 	}
 
 	/**
-	 * Returns the app's locks object
-	 */
-	public function locks(): ContentLocks
-	{
-		return $this->locks ??= new ContentLocks();
-	}
-
-	/**
 	 * Parses Markdown
-	 *
-	 * @internal
 	 */
-	public function markdown(string|null $text = null, array|null $options = null): string
-	{
+	public function markdown(
+		string|null $text = null,
+		array|null $options = null
+	): string {
 		// merge global options with local options
-		$options = array_merge(
-			$this->options['markdown'] ?? [],
-			(array)$options
-		);
+		$options = [
+			...(array)($this->options['markdown'] ?? []),
+			...$options ?? []
+		];
 
 		return ($this->component('markdown'))($this, $text, $options);
 	}
@@ -967,23 +1005,23 @@ class App
 	 * Yields all models (site, pages, files and users) of this site
 	 * @since 4.0.0
 	 *
-	 * @return \Generator|\Kirby\Cms\ModelWithContent[]
+	 * @return Generator<string, ModelWithContent>
 	 */
 	public function models(): Generator
 	{
 		$site = $this->site();
 
 		yield from $site->files();
-		yield $site;
+		yield '' => $site;
 
 		foreach ($site->index(true) as $page) {
 			yield from $page->files();
-			yield $page;
+			yield $page->id() => $page;
 		}
 
 		foreach ($this->users() as $user) {
 			yield from $user->files();
-			yield $user;
+			yield $user->id() => $user;
 		}
 	}
 
@@ -1031,7 +1069,7 @@ class App
 
 		// load the main config options
 		$root    = $this->root('config');
-		$options = F::load($root . '/config.php', [], allowOutput: false);
+		$options = F::load($root . '/config.php', [], allowOutput: false, cache: true);
 
 		// merge into one clean options array
 		return $this->options = array_replace_recursive(Config::$data, $options);
@@ -1046,7 +1084,7 @@ class App
 		$root = $this->root('config');
 
 		// first load `config/env.php` to access its `url` option
-		$envOptions = F::load($root . '/env.php', [], allowOutput: false);
+		$envOptions = F::load($root . '/env.php', [], allowOutput: false, cache: true);
 
 		// use the option from the main `config.php`,
 		// but allow the `env.php` to override it
@@ -1061,7 +1099,11 @@ class App
 		// merge into one clean options array;
 		// the `env.php` options always override everything else
 		$hostAddrOptions = $this->environment()->options($root);
-		$this->options = array_replace_recursive($this->options, $hostAddrOptions, $envOptions);
+		$this->options = array_replace_recursive(
+			$this->options,
+			$hostAddrOptions,
+			$envOptions
+		);
 
 		// reload the environment if the host/address config has overridden
 		// the `url` option; this ensures that the base URL is correct
@@ -1115,14 +1157,21 @@ class App
 				$this->api = null;
 			}
 
-			if (isset($options['home']) === true || isset($options['error']) === true) {
+			if (
+				isset($options['home']) === true ||
+				isset($options['error']) === true
+			) {
 				$this->site = null;
 			}
 
 			// checks custom language definition for slugs
-			if ($slugsOption = $this->option('slugs')) {
-				// slugs option must be set to string or "slugs" => ["language" => "de"] as array
-				if (is_string($slugsOption) === true || isset($slugsOption['language']) === true) {
+			if ($slugs = $this->option('slugs')) {
+				// slugs option must be set to string or
+				// "slugs" => ["language" => "de"] as array
+				if (
+					is_string($slugs) === true ||
+					isset($slugs['language']) === true
+				) {
 					$this->i18n();
 				}
 			}
@@ -1148,7 +1197,7 @@ class App
 		if ($page = $parent->find($id)) {
 			/**
 			 * We passed a single $id, we can be sure that the result is
-			 * @var \Kirby\Cms\Page $page
+			 * @var Page $page
 			 */
 			return $page;
 		}
@@ -1161,19 +1210,29 @@ class App
 	}
 
 	/**
+	 * Returns the Panel object
+	 * @since 6.0.0
+	 */
+	public function panel(): Panel
+	{
+		return $this->panel ??= new Panel($this);
+	}
+
+	/**
 	 * Returns the request path
 	 */
 	public function path(): string
 	{
 		if (is_string($this->path) === true) {
-			return $this->path;
+			return $this->path; // @codeCoverageIgnore
 		}
 
 		$current = $this->request()->path()->toString();
 		$index   = $this->environment()->baseUri()->path()->toString();
 		$path    = Str::afterStart($current, $index);
 
-		return $this->setPath($path)->path;
+		$this->setPath($path);
+		return $path;
 	}
 
 	/**
@@ -1184,7 +1243,7 @@ class App
 		string|null $path = null,
 		string|null $method = null
 	): Response|null {
-		if (($_ENV['KIRBY_RENDER'] ?? true) === false) {
+		if (filter_var($_ENV['KIRBY_RENDER'] ?? true, FILTER_VALIDATE_BOOLEAN) === false) {
 			return null;
 		}
 
@@ -1211,84 +1270,43 @@ class App
 	/**
 	 * Path resolver for the router
 	 *
-	 * @internal
-	 * @throws \Kirby\Exception\NotFoundException if the home page cannot be found
+	 * @unstable
+	 * @throws LogicException if the home page cannot be found
 	 */
-	public function resolve(string|null $path = null, string|null $language = null): mixed
-	{
-		// set the current translation
+	public function resolve(
+		string|null $path = null,
+		string|null $language = null
+	): mixed {
 		$this->setCurrentTranslation($language);
-
-		// set the current locale
 		$this->setCurrentLanguage($language);
 
-		// directly prevent path with incomplete content representation
-		if (Str::endsWith($path, '.') === true) {
+		try {
+			return (new Resolver($this))->resolve($path);
+		} catch (NotFoundException) {
+			// an unresolvable path resolves to null, so the router falls
+			// through to the error page (the old resolver behavior);
+			// a missing home page throws a LogicException and bubbles up
+			return null;
+		}
+	}
+
+	/**
+	 * Filters a resolved file object using the configuration
+	 * @internal
+	 */
+	public function resolveFile(File|null $file): File|null
+	{
+		// shortcut for files that don't exist
+		if ($file === null) {
 			return null;
 		}
 
-		// the site is needed a couple times here
-		$site = $this->site();
-
-		// use the home page
-		if ($path === null) {
-			if ($homePage = $site->homePage()) {
-				return $homePage;
-			}
-
-			throw new NotFoundException('The home page does not exist');
+		// the file redirect logic is owned by the resolver
+		if ((new Resolver($this))->isResolvableFile($file) === true) {
+			return $file;
 		}
 
-		// search for the page by path
-		$page = $site->find($path);
-
-		// search for a draft if the page cannot be found
-		if (!$page && $draft = $site->draft($path)) {
-			if (
-				$this->user() ||
-				$draft->isVerified($this->request()->get('token'))
-			) {
-				$page = $draft;
-			}
-		}
-
-		// try to resolve content representations if the path has an extension
-		$extension = F::extension($path);
-
-		// no content representation? then return the page
-		if (empty($extension) === true) {
-			return $page;
-		}
-
-		// only try to return a representation
-		// when the page has been found
-		if ($page) {
-			try {
-				$response = $this->response();
-				$output   = $page->render([], $extension);
-
-				// attach a MIME type based on the representation
-				// only if no custom MIME type was set
-				if ($response->type() === null) {
-					$response->type($extension);
-				}
-
-				return $response->body($output);
-			} catch (NotFoundException) {
-				return null;
-			}
-		}
-
-		$id       = dirname($path);
-		$filename = basename($path);
-
-		// try to resolve image urls for pages and drafts
-		if ($page = $site->findPageOrDraft($id)) {
-			return $page->file($filename);
-		}
-
-		// try to resolve site files at least
-		return $site->file($filename);
+		return null;
 	}
 
 	/**
@@ -1297,14 +1315,6 @@ class App
 	public function response(): Responder
 	{
 		return $this->response ??= new Responder();
-	}
-
-	/**
-	 * Returns all user roles
-	 */
-	public function roles(): Roles
-	{
-		return $this->roles ??= Roles::load($this->root('roles'));
 	}
 
 	/**
@@ -1333,8 +1343,6 @@ class App
 
 	/**
 	 * Returns the Router singleton
-	 *
-	 * @internal
 	 */
 	public function router(): Router
 	{
@@ -1366,8 +1374,6 @@ class App
 
 	/**
 	 * Returns all defined routes
-	 *
-	 * @internal
 	 */
 	public function routes(): array
 	{
@@ -1377,7 +1383,7 @@ class App
 
 		$registry = $this->extensions('routes');
 		$system   = $this->core->routes();
-		$routes   = array_merge($system['before'], $registry, $system['after']);
+		$routes   = [...$system['before'], ...$registry, ...$system['after']];
 
 		return $this->routes = $routes;
 	}
@@ -1385,11 +1391,11 @@ class App
 	/**
 	 * Returns the current session object
 	 *
-	 * @param array $options Additional options, see the session component
+	 * @param $options Additional options, see the session component
 	 */
 	public function session(array $options = []): Session
 	{
-		$session = $this->sessionHandler()->get($options);
+		$session = $this->sessions()->get($options);
 
 		// disable caching for sessions that use the `Authorization` header;
 		// cookie sessions are already covered by the `Cookie` class
@@ -1403,11 +1409,21 @@ class App
 
 	/**
 	 * Returns the session handler
+	 * @deprecated 6.0.0 Use ::sessions() instead.
 	 */
-	public function sessionHandler(): AutoSession
+	public function sessionHandler(): Sessions
 	{
-		return $this->sessionHandler ??= new AutoSession(
-			$this->root('sessions'),
+		return $this->sessions();
+	}
+
+	/**
+	 * Returns the sessions handler
+	 * @since 6.0.0
+	 */
+	public function sessions(): Sessions
+	{
+		return $this->sessions ??= Sessions::factory(
+			($this->component('session::store'))($this),
 			$this->option('session', [])
 		);
 	}
@@ -1415,8 +1431,6 @@ class App
 	/**
 	 * Load and set the current language if it exists
 	 * Otherwise fall back to the default language
-	 *
-	 * @internal
 	 */
 	public function setCurrentLanguage(
 		string|null $languageCode = null
@@ -1426,7 +1440,8 @@ class App
 			return $this->language = null;
 		}
 
-		$this->language = $this->language($languageCode) ?? $this->defaultLanguage();
+		$this->language   = $this->language($languageCode);
+		$this->language ??= $this->defaultLanguage();
 
 		Locale::set($this->language->locale());
 
@@ -1501,7 +1516,7 @@ class App
 	 *
 	 * @return $this
 	 */
-	protected function setSite(Site|array|null $site = null): static
+	public function setSite(Site|array|null $site = null): static
 	{
 		if (is_array($site) === true) {
 			$site = new Site($site);
@@ -1525,12 +1540,11 @@ class App
 
 	/**
 	 * Applies the smartypants rule on the text
-	 *
-	 * @internal
 	 */
 	public function smartypants(string|null $text = null): string
 	{
 		$options = $this->option('smartypants', []);
+		$text  ??= '';
 
 		if ($options === false) {
 			return $text;
@@ -1541,10 +1555,10 @@ class App
 		}
 
 		if ($this->multilang() === true) {
-			$languageSmartypants = $this->language()->smartypants() ?? [];
+			$languageSmartypants = $this->language()->smartypants();
 
-			if (empty($languageSmartypants) === false) {
-				$options = array_merge($options, $languageSmartypants);
+			if ($languageSmartypants !== []) {
+				$options = [...$options, ...$languageSmartypants];
 			}
 		}
 
@@ -1555,9 +1569,9 @@ class App
 	 * Uses the snippet component to create
 	 * and return a template snippet
 	 *
-	 * @param array|object $data Variables or an object that becomes `$item`
-	 * @param bool $return On `false`, directly echo the snippet
-	 * @psalm-return ($return is true ? string : null)
+	 * @param $data Variables or an object that becomes `$item`
+	 * @param $return On `false`, directly echo the snippet
+	 * @psalm-return ($slots is true ? Snippet : ($return is true ? string : null))
 	 */
 	public function snippet(
 		string|array|null $name,
@@ -1572,7 +1586,7 @@ class App
 		$snippet = ($this->component('snippet'))(
 			$this,
 			$name,
-			array_merge($this->data, $data),
+			[...$this->data, ...$data],
 			$slots
 		);
 
@@ -1582,6 +1596,14 @@ class App
 
 		echo $snippet;
 		return null;
+	}
+
+	/**
+	 * Returns the default storage instance for a given Model
+	 */
+	public function storage(ModelWithContent $model): Storage
+	{
+		return $this->component('storage')($this, $model);
 	}
 
 	/**
@@ -1595,8 +1617,6 @@ class App
 	/**
 	 * Uses the template component to initialize
 	 * and return the Template object
-	 *
-	 * @internal
 	 */
 	public function template(
 		string $name,
@@ -1617,55 +1637,21 @@ class App
 	/**
 	 * Trigger a hook by name
 	 *
-	 * @param string $name Full event name
-	 * @param array $args Associative array of named event arguments
-	 * @param \Kirby\Cms\Event|null $originalEvent Event object (internal use)
+	 * @param $name Full event name
+	 * @param $args Associative array of named arguments
 	 */
 	public function trigger(
 		string $name,
-		array $args = [],
-		Event|null $originalEvent = null
+		array $args = []
 	): void {
-		$event = $originalEvent ?? new Event($name, $args);
-
-		if ($functions = $this->extension('hooks', $name)) {
-			static $level = 0;
-			static $triggered = [];
-			$level++;
-
-			foreach ($functions as $index => $function) {
-				if (in_array($function, $triggered[$name] ?? []) === true) {
-					continue;
-				}
-
-				// mark the hook as triggered, to avoid endless loops
-				$triggered[$name][] = $function;
-
-				// bind the App object to the hook
-				$event->call($this, $function);
-			}
-
-			$level--;
-
-			if ($level === 0) {
-				$triggered = [];
-			}
-		}
-
-		// trigger wildcard hooks if available
-		$nameWildcards = $event->nameWildcards();
-		if ($originalEvent === null && count($nameWildcards) > 0) {
-			foreach ($nameWildcards as $nameWildcard) {
-				$this->trigger($nameWildcard, $args, $event);
-			}
-		}
+		$this->events->trigger($name, $args);
 	}
 
 	/**
 	 * Returns a system url
 	 *
-	 * @param bool $object If set to `true`, the URL is converted to an object
-	 * @psalm-return ($object is false ? string|null : \Kirby\Http\Uri)
+	 * @param $object If set to `true`, the URL is converted to an object
+	 * @psalm-return ($object is false ? string|null : Uri)
 	 */
 	public function url(
 		string $type = 'index',
@@ -1700,14 +1686,16 @@ class App
 	 * Returns the current version number from
 	 * the composer.json (Keep that up to date! :))
 	 *
-	 * @throws \Kirby\Exception\LogicException if the Kirby version cannot be detected
+	 * @throws LogicException if the Kirby version cannot be detected
 	 */
 	public static function version(): string|null
 	{
 		try {
 			return static::$version ??= Data::read(dirname(__DIR__, 2) . '/composer.json')['version'] ?? null;
 		} catch (Throwable) {
-			throw new LogicException('The Kirby version cannot be detected. The composer.json is probably missing or not readable.');
+			throw new LogicException(
+				message: 'The Kirby version cannot be detected. The composer.json is probably missing or not readable.'
+			);
 		}
 	}
 

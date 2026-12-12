@@ -2,26 +2,20 @@
 
 namespace Kirby\Http\Request;
 
+use Stringable;
+
 /**
  * The Body class parses the
  * request body and provides a nice
  * interface to get values from
  * structured bodies (json encoded or form data)
  *
- * @package   Kirby Http
- * @author    Bastian Allgeier <bastian@getkirby.com>
- * @link      https://getkirby.com
  * @copyright Bastian Allgeier
  * @license   https://opensource.org/licenses/MIT
  */
-class Body
+class Body implements Stringable
 {
 	use Data;
-
-	/**
-	 * The raw body content
-	 */
-	protected string|array|null $contents;
 
 	/**
 	 * The parsed content as array
@@ -34,10 +28,20 @@ class Body
 	 * If null is being passed, the class will
 	 * fetch the body either from the $_POST global
 	 * or from php://input.
+	 *
+	 * @param $contents The raw body content
 	 */
-	public function __construct(array|string|null $contents = null)
+	public function __construct(
+		protected array|string|null $contents = null
+	) {
+	}
+
+	/**
+	 * Magic string converter
+	 */
+	public function __toString(): string
 	{
-		$this->contents = $contents;
+		return $this->toString();
 	}
 
 	/**
@@ -50,11 +54,12 @@ class Body
 			return $this->contents;
 		}
 
-		if (empty($_POST) === false) {
+		if ($_POST !== []) {
 			return $this->contents = $_POST;
 		}
 
-		return $this->contents = file_get_contents('php://input');
+		$contents = file_get_contents('php://input');
+		return $this->contents = $contents !== false ? $contents : '';
 	}
 
 	/**
@@ -84,13 +89,10 @@ class Body
 			return $this->data = $json;
 		}
 
-		if (strstr($contents, '=') !== false) {
+		if (str_contains($contents, '=') === true) {
 			// try to parse the body as query string
 			parse_str($contents, $parsed);
-
-			if (is_array($parsed)) {
-				return $this->data = $parsed;
-			}
+			return $this->data = $parsed;
 		}
 
 		return $this->data = [];
@@ -103,13 +105,5 @@ class Body
 	public function toString(): string
 	{
 		return http_build_query($this->data());
-	}
-
-	/**
-	 * Magic string converter
-	 */
-	public function __toString(): string
-	{
-		return $this->toString();
 	}
 }

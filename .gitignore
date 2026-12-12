@@ -29,3 +29,7 @@
 .deploy.env
 .deploy-state.json
 .content-backups/
+
+# Sauvegardes et scripts de la mise en production (comptes, clés Brevo du countdown)
+/_mise-en-prod/
+/_avant-kirby6/

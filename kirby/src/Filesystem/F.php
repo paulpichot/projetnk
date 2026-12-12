@@ -17,14 +17,23 @@ use ZipArchive;
  * level, like creating, reading,
  * deleting, copying or validatings files.
  *
- * @package   Kirby Filesystem
- * @author    Bastian Allgeier <bastian@getkirby.com>
- * @link      https://getkirby.com
  * @copyright Bastian Allgeier
  * @license   https://opensource.org/licenses/MIT
  */
 class F
 {
+	/**
+	 * Cache for loaded files when using `load()` with `cache: true`
+	 *
+	 * @var array<string, mixed>
+	 */
+	public static array $loadCache = [];
+
+	/**
+	 * File types with their extensions
+	 *
+	 * @var array<string, list<string>>
+	 */
 	public static array $types = [
 		'archive' => [
 			'gz',
@@ -36,10 +45,15 @@ class F
 		'audio' => [
 			'aif',
 			'aiff',
+			'flac',
 			'm4a',
 			'midi',
 			'mp3',
+			'oga',
+			'ogg',
+			'opus',
 			'wav',
+			'weba',
 		],
 		'code' => [
 			'css',
@@ -48,6 +62,7 @@ class F
 			'java',
 			'htm',
 			'html',
+			'mjs',
 			'php',
 			'rb',
 			'py',
@@ -61,9 +76,13 @@ class F
 			'doc',
 			'docx',
 			'dotx',
+			'ics',
 			'indd',
 			'md',
 			'mdown',
+			'odc',
+			'odp',
+			'odt',
 			'pdf',
 			'ppt',
 			'pptx',
@@ -80,12 +99,15 @@ class F
 			'bmp',
 			'gif',
 			'eps',
+			'heic',
+			'heif',
 			'ico',
 			'j2k',
 			'jp2',
 			'jpeg',
 			'jpg',
 			'jpe',
+			'jxl',
 			'png',
 			'ps',
 			'psd',
@@ -98,6 +120,7 @@ class F
 			'avi',
 			'flv',
 			'm4v',
+			'mkv',
 			'mov',
 			'movie',
 			'mpe',
@@ -110,6 +133,9 @@ class F
 		],
 	];
 
+	/**
+	 * @var list<string>
+	 */
 	public static array $units = [
 		'B',
 		'KB',
@@ -125,8 +151,7 @@ class F
 	/**
 	 * Appends new content to an existing file
 	 *
-	 * @param string $file The path for the file
-	 * @param mixed $content Either a string or an array. Arrays will be converted to JSON.
+	 * @param $content Either a string, an object or an array. Arrays and objects will be serialized.
 	 */
 	public static function append(string $file, $content): bool
 	{
@@ -135,8 +160,6 @@ class F
 
 	/**
 	 * Returns the file content as base64 encoded string
-	 *
-	 * @param string $file The path for the file
 	 */
 	public static function base64(string $file): string
 	{
@@ -146,9 +169,16 @@ class F
 	/**
 	 * Copy a file to a new location.
 	 */
-	public static function copy(string $source, string $target, bool $force = false): bool
-	{
-		if (file_exists($source) === false || (file_exists($target) === true && $force === false)) {
+	public static function copy(
+		string $source,
+		string $target,
+		bool $force = false
+	): bool {
+		if (file_exists($source) === false) {
+			return false;
+		}
+
+		if (file_exists($target) === true && $force === false) {
 			return false;
 		}
 
@@ -165,14 +195,10 @@ class F
 	/**
 	 * Just an alternative for dirname() to stay consistent
 	 *
-	 * <code>
-	 *
+	 * ```php
 	 * $dirname = F::dirname('/var/www/test.txt');
 	 * // dirname is /var/www
-	 *
-	 * </code>
-	 *
-	 * @param string $file The path
+	 * ```
 	 */
 	public static function dirname(string $file): string
 	{
@@ -195,13 +221,15 @@ class F
 	/**
 	 * Gets the extension of a file
 	 *
-	 * @param string|null $file The filename or path
-	 * @param string|null $extension Set an optional extension to overwrite the current one
+	 * @param $file The filename or path
+	 * @param $extension Set an optional extension to overwrite the current one
 	 */
 	public static function extension(
 		string|null $file = null,
 		string|null $extension = null
 	): string {
+		$file ??= '';
+
 		// overwrite the current extension
 		if ($extension !== null) {
 			return static::name($file) . '.' . $extension;
@@ -209,6 +237,20 @@ class F
 
 		// return the current extension
 		return Str::lower(pathinfo($file, PATHINFO_EXTENSION));
+	}
+
+	/**
+	 * Returns all extensions for a certain file type
+	 *
+	 * @return list<string>
+	 */
+	public static function extensions(string|null $type = null): array
+	{
+		if ($type === null) {
+			return array_keys(Mime::types());
+		}
+
+		return static::$types[$type] ?? [];
 	}
 
 	/**
@@ -225,7 +267,7 @@ class F
 	public static function extensionToType(string $extension): string|false
 	{
 		foreach (static::$types as $type => $extensions) {
-			if (in_array($extension, $extensions) === true) {
+			if (in_array($extension, $extensions, true) === true) {
 				return $type;
 			}
 		}
@@ -234,28 +276,12 @@ class F
 	}
 
 	/**
-	 * Returns all extensions for a certain file type
-	 */
-	public static function extensions(string|null $type = null): array
-	{
-		if ($type === null) {
-			return array_keys(Mime::types());
-		}
-
-		return static::$types[$type] ?? [];
-	}
-
-	/**
 	 * Extracts the filename from a file path
 	 *
-	 * <code>
-	 *
+	 * ```php
 	 * $filename = F::filename('/var/www/test.txt');
 	 * // filename is test.txt
-	 *
-	 * </code>
-	 *
-	 * @param string $name The path
+	 * ```
 	 */
 	public static function filename(string $name): string
 	{
@@ -263,14 +289,12 @@ class F
 	}
 
 	/**
-	 * Invalidate opcode cache for file.
-	 *
-	 * @param string $file The path of the file
+	 * Invalidate opcode cache for file
 	 */
 	public static function invalidateOpcodeCache(string $file): bool
 	{
 		if (
-			function_exists('opcache_invalidate') &&
+			function_exists('opcache_invalidate') === true &&
 			strlen(ini_get('opcache.restrict_api')) === 0
 		) {
 			return opcache_invalidate($file, true);
@@ -282,18 +306,18 @@ class F
 	/**
 	 * Checks if a file is of a certain type
 	 *
-	 * @param string $file Full path to the file
-	 * @param string $value An extension or mime type
+	 * @param $file Full path to the file
+	 * @param $value An extension or mime type
 	 */
 	public static function is(string $file, string $value): bool
 	{
 		// check for the extension
-		if (in_array($value, static::extensions()) === true) {
+		if (in_array($value, static::extensions(), true) === true) {
 			return static::extension($file) === $value;
 		}
 
 		// check for the mime type
-		if (strpos($value, '/') !== false) {
+		if (str_contains($value, '/') === true) {
 			return static::mime($file) === $value;
 		}
 
@@ -323,8 +347,11 @@ class F
 	/**
 	 * Create a (symbolic) link to a file
 	 */
-	public static function link(string $source, string $link, string $method = 'link'): bool
-	{
+	public static function link(
+		string $source,
+		string $link,
+		string $method = 'link'
+	): bool {
 		Dir::make(dirname($link), true);
 
 		if (is_file($link) === true) {
@@ -346,14 +373,23 @@ class F
 	 * Loads a file and returns the result or `false` if the
 	 * file to load does not exist
 	 *
-	 * @param array $data Optional array of variables to extract in the variable scope
+	 * @param $data Optional array of variables to extract in the variable scope
 	 */
 	public static function load(
 		string $file,
 		mixed $fallback = null,
 		array $data = [],
-		bool $allowOutput = true
+		bool $allowOutput = true,
+		bool $cache = false
 	) {
+		// return cached result if available
+		if (
+			$cache === true &&
+			array_key_exists($file, static::$loadCache) === true
+		) {
+			return static::$loadCache[$file];
+		}
+
 		if (is_file($file) === false) {
 			return $fallback;
 		}
@@ -364,19 +400,23 @@ class F
 		$callback = fn () => static::loadIsolated($file, $data);
 
 		// if the loaded file should not produce any output,
-		// call the loaidIsolated method from the Response class
-		// which checks for unintended ouput and throws an error if detected
-		if ($allowOutput === false) {
-			$result = Response::guardAgainstOutput($callback);
-		} else {
-			$result = $callback();
-		}
+		// call the loadIsolated method via the Response class
+		// which checks for unintended output and throws an error if detected
+		$result = match ($allowOutput) {
+			true  => $callback(),
+			false => Response::guardAgainstOutput($callback),
+		};
 
 		if (
 			$fallback !== null &&
 			gettype($result) !== gettype($fallback)
 		) {
 			return $fallback;
+		}
+
+		// cache the result if requested
+		if ($cache === true) {
+			static::$loadCache[$file] = $result;
 		}
 
 		return $result;
@@ -413,7 +453,7 @@ class F
 	/**
 	 * Loads a file with as little as possible in the variable scope
 	 *
-	 * @param array $data Optional array of variables to extract in the variable scope
+	 * @param $data Optional array of variables to extract in the variable scope
 	 */
 	protected static function loadIsolated(string $file, array $data = [])
 	{
@@ -459,8 +499,9 @@ class F
 	/**
 	 * Converts a mime type to a file extension
 	 */
-	public static function mimeToExtension(string|null $mime = null): string|false
-	{
+	public static function mimeToExtension(
+		string|null $mime = null
+	): string|false {
 		return Mime::toExtension($mime);
 	}
 
@@ -477,6 +518,7 @@ class F
 	 *
 	 * @param 'date'|'intl'|'strftime'|null $handler Custom date handler or `null`
 	 *                                               for the globally configured one
+	 * @return ($format is null ? int|false : string|false)
 	 */
 	public static function modified(
 		string $file,
@@ -495,12 +537,15 @@ class F
 	/**
 	 * Moves a file to a new location
 	 *
-	 * @param string $oldRoot The current path for the file
-	 * @param string $newRoot The path to the new location
-	 * @param bool $force Force move if the target file exists
+	 * @param $oldRoot The current path for the file
+	 * @param $newRoot The path to the new location
+	 * @param $force Force move if the target file exists
 	 */
-	public static function move(string $oldRoot, string $newRoot, bool $force = false): bool
-	{
+	public static function move(
+		string $oldRoot,
+		string $newRoot,
+		bool $force = false
+	): bool {
 		// check if the file exists
 		if (file_exists($oldRoot) === false) {
 			return false;
@@ -546,8 +591,6 @@ class F
 
 	/**
 	 * Extracts the name from a file path or filename without extension
-	 *
-	 * @param string $name The path or filename
 	 */
 	public static function name(string $name): string
 	{
@@ -557,10 +600,10 @@ class F
 	/**
 	 * Converts an integer size into a human readable format
 	 *
-	 * @param int|string|array $size The file size, a file path or array of paths
-	 * @param string|false|null $locale Locale for number formatting,
-	 *                                  `null` for the current locale,
-	 *                                  `false` to disable number formatting
+	 * @param $size The file size, a file path or array of paths
+	 * @param $locale Locale for number formatting,
+	 *               `null` for the current locale,
+	 *               `false` to disable number formatting
 	 */
 	public static function niceSize(
 		int|string|array $size,
@@ -571,16 +614,14 @@ class F
 			$size = static::size($size);
 		}
 
-		// make sure it's an int
-		$size = (int)$size;
-
 		// avoid errors for invalid sizes
 		if ($size <= 0) {
 			return '0 KB';
 		}
 
 		// the math magic
-		$size = round($size / 1024 ** ($unit = floor(log($size, 1024))), 2);
+		$unit = (int)floor(log($size, 1024));
+		$size = round($size / 1024 ** $unit, 2);
 
 		// format the number if requested
 		if ($locale !== false) {
@@ -591,55 +632,127 @@ class F
 	}
 
 	/**
-	 * Reads the content of a file or requests the
-	 * contents of a remote HTTP or HTTPS URL
+	 * Writes the content into the file in place
 	 *
-	 * @param string $file The path for the file or an absolute URL
+	 * @since 5.7.0
 	 */
-	public static function read(string $file): string|false
-	{
-		if (
-			is_readable($file) !== true &&
-			Str::startsWith($file, 'https://') !== true &&
-			Str::startsWith($file, 'http://') !== true
-		) {
+	protected static function put(
+		string $file,
+		mixed $content,
+		bool $append = false
+	): bool {
+		// create the parent directory if it does not exist yet
+		if (Dir::make(dirname($file)) === false) {
 			return false;
 		}
 
-		return file_get_contents($file);
+		if (static::isWritable($file) === false) {
+			throw new Exception('The file "' . $file . '" is not writable');
+		}
+
+		$flags = $append === true ? FILE_APPEND | LOCK_EX : LOCK_EX;
+
+		return file_put_contents($file, $content, $flags) !== false;
 	}
 
 	/**
-	 * Changes the name of the file without
-	 * touching the extension
+	 * Reads a specific byte range from a file
+	 * @since 5.3.0
 	 *
-	 * @param bool $overwrite Force overwrite existing files
+	 * @param $offset The byte offset to start reading from
+	 * @param $length The number of bytes to read (`null` = read to end)
 	 */
-	public static function rename(string $file, string $newName, bool $overwrite = false): string|false
-	{
-		// create the new name
-		$name = static::safeName(basename($newName));
-
-		// overwrite the root
-		$newRoot = rtrim(dirname($file) . '/' . $name . '.' . F::extension($file), '.');
-
-		// nothing has changed
-		if ($newRoot === $file) {
-			return $newRoot;
-		}
-
-		if (F::move($file, $newRoot, $overwrite) !== true) {
+	public static function range(
+		string $file,
+		int $offset = 0,
+		int|null $length = null
+	): string|false {
+		if (str_contains($file, '://') === true) {
 			return false;
 		}
 
-		return $newRoot;
+		// exit early on empty paths that would trigger a PHP `ValueError`
+		if ($file === '') {
+			return false;
+		}
+
+		return Helpers::handleErrors(
+			function () use ($file, $offset, $length): string|false {
+				$handle = fopen($file, 'rb');
+
+				if ($handle === false) {
+					return false; // @codeCoverageIgnore
+				}
+
+				if ($offset > 0) {
+					fseek($handle, $offset);
+				}
+
+				// `fread()` fails for a length of 0,
+				// e.g. for empty files or at the end of the file
+				$length ??= filesize($file) - $offset;
+				$content  = $length > 0 ? fread($handle, $length) : '';
+
+				fclose($handle);
+				return $content;
+			},
+			fn (int $errno, string $errstr): bool => str_contains($errstr, 'No such file'),
+			false
+		);
+	}
+
+	/**
+	 * Reads the content of a file; returns `false`
+	 * for URLs and files that don't exist
+	 */
+	public static function read(string $file): string|false
+	{
+		if (str_contains($file, '://') === true) {
+			return false;
+		}
+
+		// exit early on empty paths that would trigger a PHP `ValueError`
+		if ($file === '') {
+			return false;
+		}
+
+		// on Docker Desktop mounts, a file just replaced via `rename()` can
+		// fail to open for a few ms although it is still listed: retry
+		for ($attempt = 1; $attempt <= 15; $attempt++) {
+			// to increase performance, directly try to load the file
+			// without checking if it exists; fall back to return `false`
+			// if it doesn't exist while letting other warnings through
+			$content = Helpers::handleErrors(
+				action:    fn (): string|false => file_get_contents($file),
+				condition: fn (int $errno, string $errstr): bool => str_contains($errstr, 'No such file'),
+				fallback:  false
+			);
+
+			if ($content !== false) {
+				return $content;
+			}
+
+			// a file that is gone or not readable (e.g. permissions)
+			// does not come back by waiting
+			clearstatcache(true, $file);
+
+			if (is_readable($file) === false) {
+				return false;
+			}
+
+			usleep(1000);
+		}
+
+		return false;
 	}
 
 	/**
 	 * Returns the absolute path to the file if the file can be found.
 	 */
-	public static function realpath(string $file, string|null $in = null): string
-	{
+	public static function realpath(
+		string $file,
+		string|null $in = null
+	): string {
 		$realpath = realpath($file);
 
 		if ($realpath === false || is_file($realpath) === false) {
@@ -653,7 +766,13 @@ class F
 				throw new Exception(sprintf('The parent directory does not exist: "%s"', $in));
 			}
 
-			if (substr($realpath, 0, strlen($parent)) !== $parent) {
+			// require a path separator boundary so that a
+			// sibling file or directory sharing the same
+			// name prefix (e.g. `/site2` for the parent `/site`)
+			// cannot pass the containment check
+			$parent = rtrim($parent, '/\\');
+
+			if (str_starts_with($realpath, $parent . DIRECTORY_SEPARATOR) === false) {
 				throw new Exception('The file is not within the parent directory');
 			}
 		}
@@ -664,11 +783,11 @@ class F
 	/**
 	 * Returns the relative path of the file
 	 * starting after $in
-	 *
-	 * @SuppressWarnings(PHPMD.CountInLoopExpression)
 	 */
-	public static function relativepath(string $file, string|null $in = null): string
-	{
+	public static function relativepath(
+		string $file,
+		string|null $in = null
+	): string {
 		if (empty($in) === true) {
 			return basename($file);
 		}
@@ -685,8 +804,13 @@ class F
 			// make the paths relative by stripping what they have
 			// in common and adding `../` tokens at the start
 			$fileParts = explode('/', $file);
-			$inParts = explode('/', $in);
-			while (count($fileParts) && count($inParts) && ($fileParts[0] === $inParts[0])) {
+			$inParts   = explode('/', $in);
+
+			while (
+				count($fileParts) &&
+				count($inParts) &&
+				($fileParts[0] === $inParts[0])
+			) {
 				array_shift($fileParts);
 				array_shift($inParts);
 			}
@@ -700,18 +824,14 @@ class F
 	/**
 	 * Deletes a file
 	 *
-	 * <code>
-	 *
+	 * ```php
 	 * $remove = F::remove('test.txt');
-	 * if($remove) echo 'The file has been removed';
-	 *
-	 * </code>
-	 *
-	 * @param string $file The path for the file
+	 * if ($remove) echo 'The file has been removed';
+	 * ```
 	 */
 	public static function remove(string $file): bool
 	{
-		if (strpos($file, '*') !== false) {
+		if (str_contains($file, '*') === true) {
 			foreach (glob($file) as $f) {
 				static::remove($f);
 			}
@@ -720,6 +840,7 @@ class F
 		}
 
 		$file = realpath($file);
+
 		if (is_string($file) === false) {
 			return true;
 		}
@@ -728,28 +849,32 @@ class F
 	}
 
 	/**
-	 * Sanitize a file's full name (filename and extension)
-	 * to strip unwanted special characters
+	 * Changes the name of the file without
+	 * touching the extension
 	 *
-	 * <code>
-	 *
-	 * $safe = f::safeName('über genius.txt');
-	 * // safe will be ueber-genius.txt
-	 *
-	 * </code>
-	 *
-	 * @param string $string The file name
+	 * @param $overwrite Force overwrite existing files
 	 */
-	public static function safeName(string $string): string
-	{
-		$basename  = static::safeBasename($string);
-		$extension =  static::safeExtension($string);
+	public static function rename(
+		string $file,
+		string $newName,
+		bool $overwrite = false
+	): string|false {
+		// create the new name
+		$name = static::safeName(basename($newName));
 
-		if (empty($extension) === false) {
-			$extension = '.' . $extension;
+		// overwrite the root
+		$newRoot = rtrim(dirname($file) . '/' . $name . '.' . F::extension($file), '.');
+
+		// nothing has changed
+		if ($newRoot === $file) {
+			return $newRoot;
 		}
 
-		return $basename . $extension;
+		if (F::move($file, $newRoot, $overwrite) !== true) {
+			return false;
+		}
+
+		return $newRoot;
 	}
 
 	/**
@@ -785,8 +910,31 @@ class F
 	}
 
 	/**
+	 * Sanitize a file's full name (filename and extension)
+	 * to strip unwanted special characters
+	 *
+	 * ```php
+	 * $safe = F::safeName('über genius.txt');
+	 * // safe will be ueber-genius.txt
+	 * ```
+	 */
+	public static function safeName(string $string): string
+	{
+		$basename  = static::safeBasename($string);
+		$extension = static::safeExtension($string);
+
+		if ($extension !== '') {
+			$extension = '.' . $extension;
+		}
+
+		return $basename . $extension;
+	}
+
+	/**
 	 * Tries to find similar or the same file by
 	 * building a glob based on the path
+	 *
+	 * @return list<string>
 	 */
 	public static function similar(string $path, string $pattern = '*'): array
 	{
@@ -794,13 +942,13 @@ class F
 		$name      = static::name($path);
 		$extension = static::extension($path);
 		$glob      = $dir . '/' . $name . $pattern . '.' . $extension;
-		return glob($glob);
+		return glob($glob) ?: [];
 	}
 
 	/**
-	 * Returns the size of a file or an array of files.
+	 * Returns the size of a file or an array of files
 	 *
-	 * @param string|array $file file path or array of paths
+	 * @param $file File path or array of paths
 	 */
 	public static function size(string|array $file): int
 	{
@@ -822,41 +970,33 @@ class F
 	/**
 	 * Categorize the file
 	 *
-	 * @param string $file Either the file path or extension
+	 * @param $file Either the file path or extension
 	 */
 	public static function type(string $file): string|null
 	{
-		$length = strlen($file);
+		// the input is an extension itself
+		$type = static::extensionToType(strtolower($file));
 
-		if ($length >= 2 && $length <= 4) {
-			// use the file name as extension
-			$extension = $file;
-		} else {
-			// get the extension from the filename
-			$extension = pathinfo($file, PATHINFO_EXTENSION);
+		if ($type !== false) {
+			return $type;
 		}
 
-		if (empty($extension) === true) {
+		$extension = static::extension($file);
+
+		if ($extension === '' || $extension === 'tmp') {
 			// detect the mime type first to get the most reliable extension
 			$mime      = static::mime($file);
 			$extension = static::mimeToExtension($mime);
 		}
 
-		// sanitize extension
-		$extension = strtolower($extension);
-
-		foreach (static::$types as $type => $extensions) {
-			if (in_array($extension, $extensions) === true) {
-				return $type;
-			}
-		}
-
-		return null;
+		return static::extensionToType($extension) ?: null;
 	}
 
 	/**
 	 * Returns all extensions of a given file type
 	 * or `null` if the file type is unknown
+	 *
+	 * @return list<string>|null
 	 */
 	public static function typeToExtensions(string $type): array|null
 	{
@@ -899,9 +1039,70 @@ class F
 	}
 
 	/**
-	 * Returns the file as data uri
+	 * Serializes concurrent read-update-writes of a file by
+	 * holding an exclusive `flock` for the whole operation, so
+	 * that other writers (that lock the same way) cannot lose
+	 * each other's updates. The `$modifier` callback receives
+	 * the current file contents.
 	 *
-	 * @param string $file The path for the file
+	 * @since 5.5.0
+	 */
+	public static function update(
+		string $file,
+		callable $modifier
+	): bool {
+		// ensure the parent directory exists so `fopen('c+')`
+		// can create the file if it does not yet exist
+		if (Dir::make(dirname($file)) === false) {
+			return false; // @codeCoverageIgnore
+		}
+
+		// `c+` opens read/write, creates the file if missing,
+		// and does NOT truncate. So we can read existing
+		// contents under the lock before rewriting.
+		$handle = @fopen($file, 'c+');
+
+		if ($handle === false) {
+			return false;
+		}
+
+		try {
+			if (flock($handle, LOCK_EX) === false) {
+				return false; // @codeCoverageIgnore
+			}
+
+			$contents = stream_get_contents($handle);
+
+			// treat an unreadable stream as empty so the
+			// modifier is always handed a string
+			if ($contents === false) {
+				$contents = ''; // @codeCoverageIgnore
+			}
+
+			$new = $modifier($contents);
+
+			// the modifier must return the new contents as a
+			// string; `null` or any other type aborts the write
+			if (is_string($new) === false) {
+				return false;
+			}
+
+			rewind($handle);
+			ftruncate($handle, 0);
+
+			if (fwrite($handle, $new) === false) {
+				return false; // @codeCoverageIgnore
+			}
+
+			return fflush($handle);
+		} finally {
+			// `fclose()` releases the `flock()` automatically
+			fclose($handle);
+		}
+	}
+
+	/**
+	 * Returns the file as data uri
 	 */
 	public static function uri(string $file): string|false
 	{
@@ -915,29 +1116,19 @@ class F
 	/**
 	 * Creates a new file
 	 *
-	 * @param string $file The path for the new file
-	 * @param mixed $content Either a string, an object or an array. Arrays and objects will be serialized.
-	 * @param bool $append true: append the content to an existing file if available. false: overwrite.
+	 * @param $file The path for the new file
+	 * @param $content Either a string, an object or an array. Arrays and objects will be serialized.
+	 * @param $append true: append the content to an existing file if available. false: overwrite.
 	 */
-	public static function write(string $file, $content, bool $append = false): bool
-	{
+	public static function write(
+		string $file,
+		$content,
+		bool $append = false
+	): bool {
 		if (is_array($content) === true || is_object($content) === true) {
 			$content = serialize($content);
 		}
 
-		$mode = $append === true ? FILE_APPEND | LOCK_EX : LOCK_EX;
-
-		// if the parent directory does not exist, create it
-		if (is_dir(dirname($file)) === false) {
-			if (Dir::make(dirname($file)) === false) {
-				return false;
-			}
-		}
-
-		if (static::isWritable($file) === false) {
-			throw new Exception('The file "' . $file . '" is not writable');
-		}
-
-		return file_put_contents($file, $content, $mode) !== false;
+		return static::put($file, $content, $append);
 	}
 }

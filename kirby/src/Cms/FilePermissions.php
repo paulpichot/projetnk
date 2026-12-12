@@ -5,22 +5,12 @@ namespace Kirby\Cms;
 /**
  * FilePermissions
  *
- * @package   Kirby Cms
- * @author    Bastian Allgeier <bastian@getkirby.com>
- * @link      https://getkirby.com
  * @copyright Bastian Allgeier
  * @license   https://getkirby.com/license
+ *
+ * @extends ModelPermissions<File>
+ * @deprecated 6.0.0 Use `$file->guards()` instead
  */
 class FilePermissions extends ModelPermissions
 {
-	protected string $category = 'files';
-
-	protected function canChangeTemplate(): bool
-	{
-		if (count($this->model->blueprints()) <= 1) {
-			return false;
-		}
-
-		return true;
-	}
 }

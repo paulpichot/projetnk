@@ -5,7 +5,7 @@ use Kirby\Toolkit\I18n;
 
 return function ($kirby) {
 	return [
-		'icon'  => 'user',
+		'icon'  => 'logout',
 		'label' => I18n::translate('logout'),
 		'views' => [
 			'logout' => [
@@ -13,7 +13,10 @@ return function ($kirby) {
 				'auth'    => false,
 				'action'  => function () use ($kirby) {
 					$kirby->auth()->logout();
-					Panel::go('login');
+
+					// the Panel follows this redirect in place and has to
+					// refresh the CSRF token the logout has just removed
+					Panel::go('login?_globals=system');
 				},
 			]
 		]

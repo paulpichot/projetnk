@@ -5,21 +5,18 @@ namespace Kirby\Cms\System;
 use Composer\Semver\Semver;
 use Exception;
 use Kirby\Cms\App;
-use Kirby\Cms\Plugin;
 use Kirby\Exception\Exception as KirbyException;
 use Kirby\Http\Remote;
+use Kirby\Plugin\Plugin;
 use Kirby\Toolkit\I18n;
 use Kirby\Toolkit\Str;
 
 /**
  * Checks for updates and affected vulnerabilities
- * @since 3.8.0
  *
- * @package   Kirby Cms
- * @author    Lukas Bestle <lukas@getkirby.com>
- * @link      https://getkirby.com
  * @copyright Bastian Allgeier
  * @license   https://getkirby.com/license
+ * @since     3.8.0
  */
 class UpdateStatus
 {
@@ -34,25 +31,24 @@ class UpdateStatus
 	 */
 	protected static bool $timedOut = false;
 
-	// props set in constructor
 	protected App $app;
 	protected string|null $currentVersion;
 	protected array|null $data;
-	protected string|null $pluginName;
-	protected bool $securityOnly;
-
-	// props updated throughout the class
-	protected array $exceptions = [];
-	protected bool|null $noVulns = null;
-
-	// caches
-	protected array $messages;
-	protected array $targetData;
-	protected array|bool $versionEntry;
-	protected array $vulnerabilities;
 
 	/**
-	 * @param array|null $data Custom override for the getkirby.com update data
+	 * @var list<KirbyException>
+	 */
+	protected array $exceptions = [];
+	protected array|null $messages = null;
+	protected bool|null $noVulns = null;
+	protected string|null $pluginName;
+	protected bool $securityOnly;
+	protected array|null $targetData = null;
+	protected array|false|null $versionEntry = null;
+	protected array|null $vulnerabilities = null;
+
+	/**
+	 * @param $data Custom override for the getkirby.com update data
 	 */
 	public function __construct(
 		App|Plugin $package,
@@ -74,6 +70,26 @@ class UpdateStatus
 	}
 
 	/**
+	 * Compares a version against a Composer version constraint
+	 * and returns whether the constraint is satisfied
+	 *
+	 * @param $reason Suffix for error messages
+	 */
+	protected function checkConstraint(string $version, string $constraint, string $reason): bool
+	{
+		try {
+			return Semver::satisfies($version, $constraint);
+		} catch (Exception $e) {
+			$this->exceptions[] = new KirbyException(
+				previous: $e,
+				fallback: 'Error comparing version constraint for ' . $this->packageName() . ' ' . $reason . ': ' . $e->getMessage(),
+			);
+
+			return false;
+		}
+	}
+
+	/**
 	 * Returns the currently installed version
 	 */
 	public function currentVersion(): string|null
@@ -82,17 +98,10 @@ class UpdateStatus
 	}
 
 	/**
-	 * Returns the list of exception objects that were
-	 * collected during data fetching and processing
-	 */
-	public function exceptions(): array
-	{
-		return $this->exceptions;
-	}
-
-	/**
 	 * Returns the list of exception message strings that
 	 * were collected during data fetching and processing
+	 *
+	 * @return list<string>
 	 */
 	public function exceptionMessages(): array
 	{
@@ -100,267 +109,14 @@ class UpdateStatus
 	}
 
 	/**
-	 * Returns the Panel icon for the status value
+	 * Returns the list of exception objects that were
+	 * collected during data fetching and processing
 	 *
-	 * @return string 'check'|'alert'|'info'
+	 * @return list<KirbyException>
 	 */
-	public function icon(): string
+	public function exceptions(): array
 	{
-		return match ($this->status()) {
-			'up-to-date', 'not-vulnerable' => 'check',
-			'security-update', 'security-upgrade' => 'alert',
-			'update', 'upgrade' => 'info',
-			default => 'question'
-		};
-	}
-
-	/**
-	 * Returns the human-readable and translated label
-	 * for the update status
-	 */
-	public function label(): string
-	{
-		return I18n::template(
-			'system.updateStatus.' . $this->status(),
-			'?',
-			['version' => $this->targetVersion() ?? '?']
-		);
-	}
-
-	/**
-	 * Returns the latest available version
-	 */
-	public function latestVersion(): string|null
-	{
-		return $this->data['latest'] ?? null;
-	}
-
-	/**
-	 * Returns all security messages unless no data
-	 * is available
-	 */
-	public function messages(): array|null
-	{
-		if (isset($this->messages) === true) {
-			return $this->messages;
-		}
-
-		if (
-			$this->data === null ||
-			$this->currentVersion === null ||
-			$this->currentVersion === ''
-		) {
-			return null;
-		}
-
-		$type = $this->pluginName ? 'plugin' : 'kirby';
-
-		// collect all matching custom messages
-		$filters = [
-			'kirby' => $this->app->version(),
-			// some PHP version strings contain extra info that makes them
-			// invalid so we need to strip it off
-			'php'   => preg_replace('/^([^~+-]+).*$/', '$1', phpversion())
-		];
-
-		if ($type === 'plugin') {
-			$filters['plugin'] = $this->currentVersion;
-		}
-
-		$messages = $this->filterArrayByVersion(
-			$this->data['messages'] ?? [],
-			$filters,
-			'while filtering messages'
-		);
-
-		// add a message for each vulnerability
-		// the current version is affected by
-		foreach ($this->vulnerabilities() as $vulnerability) {
-			if ($type === 'plugin') {
-				$vulnerability['plugin'] = $this->pluginName;
-			}
-
-			$messages[] = [
-				'text' => I18n::template(
-					'system.issues.vulnerability.' . $type,
-					null,
-					$vulnerability
-				),
-				'link' => $vulnerability['link'] ?? null,
-				'icon' => 'bug'
-			];
-		}
-
-		// add special message for end-of-life versions
-		$versionEntry = $this->versionEntry();
-		if (($versionEntry['status'] ?? null) === 'end-of-life') {
-			$messages[] = [
-				'text' => match ($type) {
-					'plugin' => I18n::template(
-						'system.issues.eol.plugin',
-						null,
-						['plugin' => $this->pluginName]
-					),
-					default => I18n::translate('system.issues.eol.kirby')
-				},
-				'link' => $versionEntry['status-link'] ?? 'https://getkirby.com/security/end-of-life',
-				'icon' => 'bell'
-			];
-		}
-
-		// add special message for end-of-life PHP versions
-		$phpMajor = PHP_MAJOR_VERSION . '.' . PHP_MINOR_VERSION;
-		$phpEol   = $this->data['php'][$phpMajor] ?? null;
-		if (is_string($phpEol) === true && $eolTime = strtotime($phpEol)) {
-			// the timestamp is available and valid, now check if it is in the past
-			if ($eolTime < time()) {
-				$messages[] = [
-					'text' => I18n::template('system.issues.eol.php', null, ['release' => $phpMajor]),
-					'link' => 'https://getkirby.com/security/php-end-of-life',
-					'icon' => 'bell'
-				];
-			}
-		}
-
-		return $this->messages = $messages;
-	}
-
-	/**
-	 * Returns the raw status value
-	 *
-	 * @return string 'up-to-date'|'not-vulnerable'|'security-update'|
-	 *                'security-upgrade'|'update'|'upgrade'|'unreleased'|'error'
-	 */
-	public function status(): string
-	{
-		return $this->targetData()['status'];
-	}
-
-	/**
-	 * Version that is suggested for the update/upgrade
-	 */
-	public function targetVersion(): string|null
-	{
-		return $this->targetData()['version'];
-	}
-
-	/**
-	 * Returns the Panel theme for the status value
-	 *
-	 * @return string 'positive'|'negative'|'info'|'notice'
-	 */
-	public function theme(): string
-	{
-		return match ($this->status()) {
-			'up-to-date', 'not-vulnerable' => 'positive',
-			'security-update', 'security-upgrade' => 'negative',
-			'update', 'upgrade' => 'info',
-			default => 'notice'
-		};
-	}
-
-	/**
-	 * Returns the most important human-readable
-	 * status information as array
-	 */
-	public function toArray(): array
-	{
-		return [
-			'currentVersion' => $this->currentVersion() ?? '?',
-			'icon'           => $this->icon(),
-			'label'          => $this->label(),
-			'latestVersion'  => $this->latestVersion() ?? '?',
-			'pluginName'     => $this->pluginName,
-			'theme'          => $this->theme(),
-			'url'            => $this->url(),
-		];
-	}
-
-	/**
-	 * URL of the target version with fallback
-	 * to the URL of the current version;
-	 * `null` is returned if no URL is known
-	 */
-	public function url(): string|null
-	{
-		return $this->targetData()['url'];
-	}
-
-	/**
-	 * Returns all vulnerabilities the current version
-	 * is affected by unless no data is available
-	 */
-	public function vulnerabilities(): array|null
-	{
-		if (isset($this->vulnerabilities) === true) {
-			return $this->vulnerabilities;
-		}
-
-		if (
-			$this->data === null ||
-			$this->currentVersion === null ||
-			$this->currentVersion === ''
-		) {
-			return null;
-		}
-
-		// shortcut for versions without vulnerabilities
-		$this->versionEntry();
-		if ($this->noVulns === true) {
-			return $this->vulnerabilities = [];
-		}
-
-		// unstable releases are released before their respective
-		// stable release and would not be matched by the constraints,
-		// but they will likely also contain the same vulnerabilities;
-		// so we strip off any non-numeric version modifiers from the end
-		preg_match('/^([0-9.]+)/', $this->currentVersion, $matches);
-		$currentVersion = $matches[1];
-
-		$vulnerabilities = $this->filterArrayByVersion(
-			$this->data['incidents'] ?? [],
-			['affected' => $currentVersion],
-			'while filtering incidents'
-		);
-
-		// sort the vulnerabilities by severity (with critical first)
-		$severities = array_map(
-			fn ($vulnerability) => match ($vulnerability['severity'] ?? null) {
-				'critical' => 4,
-				'high'     => 3,
-				'medium'   => 2,
-				'low'      => 1,
-				default    => 0
-			},
-			$vulnerabilities
-		);
-		array_multisort($severities, SORT_DESC, $vulnerabilities);
-
-		return $this->vulnerabilities = $vulnerabilities;
-	}
-
-	/**
-	 * Compares a version against a Composer version constraint
-	 * and returns whether the constraint is satisfied
-	 *
-	 * @param string $reason Suffix for error messages
-	 */
-	protected function checkConstraint(string $version, string $constraint, string $reason): bool
-	{
-		try {
-			return Semver::satisfies($version, $constraint);
-		} catch (Exception $e) {
-			$package = $this->packageName();
-			$message = 'Error comparing version constraint for ' . $package . ' ' . $reason . ': ' . $e->getMessage();
-
-			$exception = new KirbyException([
-				'fallback' => $message,
-				'previous' => $e
-			]);
-			$this->exceptions[] = $exception;
-
-			return false;
-		}
+		return $this->exceptions;
 	}
 
 	/**
@@ -368,9 +124,9 @@ class UpdateStatus
 	 * for each value by one or multiple version filters;
 	 * values that don't contain the filter keys are removed
 	 *
-	 * @param array $array Array that contains associative arrays
-	 * @param array $filters Associative array `field => version`
-	 * @param string $reason Suffix for error messages
+	 * @param $array Array that contains associative arrays
+	 * @param $filters Associative array `field => version`
+	 * @param $reason Suffix for error messages
 	 */
 	protected function filterArrayByVersion(array $array, array $filters, string $reason): array
 	{
@@ -378,7 +134,9 @@ class UpdateStatus
 			foreach ($filters as $key => $version) {
 				if (isset($item[$key]) !== true) {
 					$package = $this->packageName();
-					$this->exceptions[] = new KirbyException('Missing constraint ' . $key . ' for ' . $package . ' ' . $reason);
+					$this->exceptions[] = new KirbyException(
+						'Missing constraint ' . $key . ' for ' . $package . ' ' . $reason
+					);
 
 					return false;
 				}
@@ -513,6 +271,42 @@ class UpdateStatus
 	}
 
 	/**
+	 * Returns the Panel icon for the status value
+	 *
+	 * @return 'check'|'alert'|'info'|'question'
+	 */
+	public function icon(): string
+	{
+		return match ($this->status()) {
+			'up-to-date', 'not-vulnerable'        => 'check',
+			'security-update', 'security-upgrade' => 'alert',
+			'update', 'upgrade'                   => 'info',
+			default                               => 'question'
+		};
+	}
+
+	/**
+	 * Returns the human-readable and translated label
+	 * for the update status
+	 */
+	public function label(): string
+	{
+		return I18n::template(
+			'system.updateStatus.' . $this->status(),
+			'?',
+			['version' => $this->targetVersion() ?? '?']
+		);
+	}
+
+	/**
+	 * Returns the latest available version
+	 */
+	public function latestVersion(): string|null
+	{
+		return $this->data['latest'] ?? null;
+	}
+
+	/**
 	 * Loads the getkirby.com update data
 	 * from cache or via HTTP
 	 */
@@ -547,7 +341,9 @@ class UpdateStatus
 		// before we request the data, ensure we have a writable cache;
 		// this reduces strain on the CDN from repeated requests
 		if ($cache->enabled() === false) {
-			$this->exceptions[] = new KirbyException('Cannot check for updates without a working "updates" cache');
+			$this->exceptions[] = new KirbyException(
+				message: 'Cannot check for updates without a working "updates" cache'
+			);
 
 			return null;
 		}
@@ -556,7 +352,7 @@ class UpdateStatus
 		// we collect it below for debugging
 		try {
 			if (static::$timedOut === true) {
-				throw new Exception('Previous remote request timed out'); // @codeCoverageIgnore
+				throw new Exception(message: 'Previous remote request timed out'); // @codeCoverageIgnore
 			}
 
 			$response = Remote::get(
@@ -566,22 +362,22 @@ class UpdateStatus
 
 			// allow status code HTTP 200 or 0 (e.g. for the file:// protocol)
 			if (in_array($response->code(), [0, 200], true) !== true) {
-				throw new Exception('HTTP error ' . $response->code()); // @codeCoverageIgnore
+				throw new Exception(message: 'HTTP error ' . $response->code()); // @codeCoverageIgnore
 			}
 
 			$data = $response->json();
 
 			if (is_array($data) !== true) {
-				throw new Exception('Invalid JSON data');
+				throw new Exception(message: 'Invalid JSON data');
 			}
 		} catch (Exception $e) {
 			$package = $this->packageName();
 			$message = 'Could not load update data for ' . $package . ': ' . $e->getMessage();
 
-			$exception = new KirbyException([
-				'fallback' => $message,
-				'previous' => $e
-			]);
+			$exception = new KirbyException(
+				fallback: $message,
+				previous: $e
+			);
 			$this->exceptions[] = $exception;
 
 			// if the request timed out, prevent additional
@@ -616,11 +412,111 @@ class UpdateStatus
 	}
 
 	/**
+	 * Returns all security messages unless no data
+	 * is available
+	 */
+	public function messages(): array|null
+	{
+		if (isset($this->messages) === true) {
+			return $this->messages;
+		}
+
+		if (
+			$this->data === null ||
+			$this->currentVersion === null ||
+			$this->currentVersion === ''
+		) {
+			return null;
+		}
+
+		$type = $this->pluginName ? 'plugin' : 'kirby';
+
+		// collect all matching custom messages
+		$filters = [
+			'kirby' => $this->app->version(),
+			// some PHP version strings contain extra info that makes them
+			// invalid so we need to strip it off
+			'php'   => preg_replace('/^([^~+-]+).*$/', '$1', phpversion())
+		];
+
+		if ($type === 'plugin') {
+			$filters['plugin'] = $this->currentVersion;
+		}
+
+		$messages = $this->filterArrayByVersion(
+			$this->data['messages'] ?? [],
+			$filters,
+			'while filtering messages'
+		);
+
+		// add a message for each vulnerability
+		// the current version is affected by
+		foreach ($this->vulnerabilities() as $vulnerability) {
+			if ($type === 'plugin') {
+				$vulnerability['plugin'] = $this->pluginName;
+			}
+
+			$messages[] = [
+				'text' => I18n::template(
+					'system.issues.vulnerability.' . $type,
+					null,
+					$vulnerability
+				),
+				'link' => $vulnerability['link'] ?? null,
+				'icon' => 'bug'
+			];
+		}
+
+		// add special message for end-of-life versions
+		$versionEntry = $this->versionEntry();
+		if (($versionEntry['status'] ?? null) === 'end-of-life') {
+			$messages[] = [
+				'text' => match ($type) {
+					'plugin' => I18n::template(
+						'system.issues.eol.plugin',
+						null,
+						['plugin' => $this->pluginName]
+					),
+					default => I18n::translate('system.issues.eol.kirby')
+				},
+				'link' => $versionEntry['status-link'] ?? 'https://getkirby.com/security/end-of-life',
+				'icon' => 'bell'
+			];
+		}
+
+		// add special message for end-of-life PHP versions
+		$phpMajor = PHP_MAJOR_VERSION . '.' . PHP_MINOR_VERSION;
+		$phpEol   = $this->data['php'][$phpMajor] ?? null;
+		if (is_string($phpEol) === true && $eolTime = strtotime($phpEol)) {
+			// the timestamp is available and valid, now check if it is in the past
+			if ($eolTime < time()) {
+				$messages[] = [
+					'text' => I18n::template('system.issues.eol.php', null, ['release' => $phpMajor]),
+					'link' => 'https://getkirby.com/security/php-end-of-life',
+					'icon' => 'bell'
+				];
+			}
+		}
+
+		return $this->messages = $messages;
+	}
+
+	/**
 	 * Returns the human-readable package name for error messages
 	 */
 	protected function packageName(): string
 	{
 		return $this->pluginName ? 'plugin ' . $this->pluginName : 'Kirby';
+	}
+
+	/**
+	 * Returns the raw status value
+	 *
+	 * @return 'up-to-date'|'not-vulnerable'|'security-update'|'security-upgrade'|'update'|'upgrade'|'unreleased'|'error'
+	 */
+	public function status(): string
+	{
+		return $this->targetData()['status'];
 	}
 
 	/**
@@ -725,6 +621,58 @@ class UpdateStatus
 			'url'     => $this->urlFor($this->currentVersion, 'upgrade'),
 			'version' => $this->data['latest'] ?? null
 		];
+	}
+
+	/**
+	 * Version that is suggested for the update/upgrade
+	 */
+	public function targetVersion(): string|null
+	{
+		return $this->targetData()['version'];
+	}
+
+	/**
+	 * Returns the Panel theme for the status value
+	 *
+	 * @return 'positive'|'negative'|'info'|'passive'
+	 */
+	public function theme(): string
+	{
+		return match ($this->status()) {
+			'up-to-date', 'not-vulnerable'        => 'positive',
+			'security-update', 'security-upgrade' => 'negative',
+			'update', 'upgrade'                   => 'info',
+			default                               => 'passive'
+		};
+	}
+
+	/**
+	 * Returns the most important human-readable
+	 * status information as array
+	 *
+	 * @return array{currentVersion: string, icon: string, label: string, latestVersion: string, pluginName: string|null, theme: string, url: string|null}
+	 */
+	public function toArray(): array
+	{
+		return [
+			'currentVersion' => $this->currentVersion() ?? '?',
+			'icon'           => $this->icon(),
+			'label'          => $this->label(),
+			'latestVersion'  => $this->latestVersion() ?? '?',
+			'pluginName'     => $this->pluginName,
+			'theme'          => $this->theme(),
+			'url'            => $this->url(),
+		];
+	}
+
+	/**
+	 * URL of the target version with fallback
+	 * to the URL of the current version;
+	 * `null` is returned if no URL is known
+	 */
+	public function url(): string|null
+	{
+		return $this->targetData()['url'];
 	}
 
 	/**
@@ -834,5 +782,58 @@ class UpdateStatus
 
 		$this->versionEntry = $versionEntry ?? false;
 		return $versionEntry;
+	}
+
+	/**
+	 * Returns all vulnerabilities the current version
+	 * is affected by unless no data is available
+	 */
+	public function vulnerabilities(): array|null
+	{
+		if (isset($this->vulnerabilities) === true) {
+			return $this->vulnerabilities;
+		}
+
+		if (
+			$this->data === null ||
+			$this->currentVersion === null ||
+			$this->currentVersion === ''
+		) {
+			return null;
+		}
+
+		// shortcut for versions without vulnerabilities
+		$this->versionEntry();
+		if ($this->noVulns === true) {
+			return $this->vulnerabilities = [];
+		}
+
+		// unstable releases are released before their respective
+		// stable release and would not be matched by the constraints,
+		// but they will likely also contain the same vulnerabilities;
+		// so we strip off any non-numeric version modifiers from the end
+		preg_match('/^([0-9.]+)/', $this->currentVersion, $matches);
+		$currentVersion = $matches[1];
+
+		$vulnerabilities = $this->filterArrayByVersion(
+			$this->data['incidents'] ?? [],
+			['affected' => $currentVersion],
+			'while filtering incidents'
+		);
+
+		// sort the vulnerabilities by severity (with critical first)
+		$severities = array_map(
+			fn ($vulnerability) => match ($vulnerability['severity'] ?? null) {
+				'critical' => 4,
+				'high'     => 3,
+				'medium'   => 2,
+				'low'      => 1,
+				default    => 0
+			},
+			$vulnerabilities
+		);
+		array_multisort($severities, SORT_DESC, $vulnerabilities);
+
+		return $this->vulnerabilities = $vulnerabilities;
 	}
 }

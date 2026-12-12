@@ -1,0 +1,79 @@
+label: Métadonnées et SEO
+icon: search
+
+fields:
+  metaHeadline:
+    label: Paramètres SEO globaux
+    type: headline
+    help: Utilisés pour toutes les pages qui n’ont pas leurs propres métadonnées.
+  metaTemplate:
+    label: Modèle de titre
+    type: text
+    help: '"&#123;&#123; title &#125;&#125;" sera remplacé par le titre de la page.'
+  metaDescription:
+    label: Description de la page
+    type: textarea
+    help: Longueur recommandée de 150 caractères maximum. Utilisée si aucune description de page n’est spécifiée.
+    buttons: false
+  ogHeadline:
+    label: Paramètres globaux Open Graph
+    type: headline
+    help: Apparence du site lorsqu’il est partagé sur les réseaux sociaux.
+  ogTemplate:
+    label: Modèle de titre Open Graph
+    type: text
+    default: '{{ title }}'
+  ogDescription:
+    label: Description Open Graph
+    type: textarea
+    buttons: false
+    placeholder: '{{ site.metaDescription }}'
+  ogSiteName:
+    label: Nom du site Open Graph
+    type: text
+    width: 1/2
+    placeholder: '{{ site.title }}'
+  ogImage:
+    label: Image Open Graph
+    type: files
+    multiple: false
+    uploads: false
+    query: site.images
+    width: 1/2
+    help: Taille recommandée de 1200x630 pixels.
+    empty: Aucune image Open Graph sélectionnée
+  twitterCardType:
+    label: Type de carte Twitter
+    type: select
+    width: 1/2
+    default: summary
+    options:
+      summary: Résumé avec une image carrée
+      summary_large_image: Résumé avec une grande image
+  robotsHeadline:
+    label: Directives des robots
+    type: headline
+  robotsIndex: &robots
+    label: Indexation
+    help: Indique si les moteurs de recherche peuvent indexer le site.
+    type: toggles
+    width: 1/2
+    options:
+      'true': Oui
+      'false': Non
+  robotsFollow:
+    <<: *robots
+    label: Suivre les liens
+    help: Indique si les moteurs de recherche peuvent suivre les liens du site.
+  robotsArchive:
+    <<: *robots
+    label: Archiver
+    help: Indique si les moteurs de recherche peuvent archiver le site.
+  robotsImageindex:
+    <<: *robots
+    label: Indexation des images
+    help: Indique si les moteurs de recherche peuvent indexer les images du site.
+  robotsSnippet:
+    <<: *robots
+    label: Extraits
+    help: Indique si les moteurs de recherche peuvent afficher des extraits de texte du site.

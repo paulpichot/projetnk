@@ -8,7 +8,7 @@ use Kirby\Filesystem\F;
 
 /**
  * The Loader class is an internal loader for
- * core parts, like areas, components, sections, etc.
+ * core parts, like areas, components, fields, etc.
  *
  * It's exposed in the `$kirby->load()` and the
  * `$kirby->core()->load()` methods.
@@ -20,32 +20,15 @@ use Kirby\Filesystem\F;
  * untouched core parts. This is useful if you want to
  * reuse or fall back to core features in your plugins.
  *
- * @package   Kirby Cms
- * @author    Bastian Allgeier <bastian@getkirby.com>
- * @link      https://getkirby.com
  * @copyright Bastian Allgeier
  * @license   https://getkirby.com/license
  */
 class Loader
 {
-	/**
-	 * @var \Kirby\Cms\App
-	 */
-	protected $kirby;
-
-	/**
-	 * @var bool
-	 */
-	protected $withPlugins;
-
-	/**
-	 * @param \Kirby\Cms\App $kirby
-	 * @param bool $withPlugins
-	 */
-	public function __construct(App $kirby, bool $withPlugins = true)
-	{
-		$this->kirby       = $kirby;
-		$this->withPlugins = $withPlugins;
+	public function __construct(
+		protected App $kirby,
+		protected bool $withPlugins = true
+	) {
 	}
 
 	/**
@@ -59,11 +42,16 @@ class Loader
 	/**
 	 * Loads all areas and makes sure that plugins
 	 * are injected properly
+	 *
+	 * @return array<string, array>
 	 */
 	public function areas(): array
 	{
 		$areas      = [];
-		$extensions = $this->withPlugins === true ? $this->kirby->extensions('areas') : [];
+		$extensions = match ($this->withPlugins) {
+			true  => $this->kirby->extensions('areas'),
+			false => []
+		};
 
 		// load core areas and extend them with elements
 		// from plugins if they exist
@@ -102,6 +90,8 @@ class Loader
 
 	/**
 	 * Loads all core component closures
+	 *
+	 * @return array<string, Closure>
 	 */
 	public function components(): array
 	{
@@ -121,7 +111,10 @@ class Loader
 	 */
 	public function extensions(string $type): array
 	{
-		return $this->withPlugins === false ? $this->kirby->core()->$type() : $this->kirby->extensions($type);
+		return match ($this->withPlugins) {
+			true  => $this->kirby->extensions($type),
+			false => $this->kirby->core()->$type()
+		};
 	}
 
 	/**
@@ -156,6 +149,10 @@ class Loader
 	/**
 	 * Calls `static::resolve()` on all items
 	 * in the given array
+	 *
+	 * @template TKey of array-key
+	 * @param array<TKey, mixed> $items
+	 * @return array<TKey, mixed>
 	 */
 	public function resolveAll(array $items): array
 	{
@@ -174,12 +171,11 @@ class Loader
 	 */
 	public function resolveArea(string|array|Closure $area): array
 	{
-		$area      = $this->resolve($area);
-		$dropdowns = $area['dropdowns'] ?? [];
+		$area = $this->resolve($area);
 
 		// convert closure dropdowns to an array definition
 		// otherwise they cannot be merged properly later
-		foreach ($dropdowns as $key => $dropdown) {
+		foreach ($area['dropdowns'] ?? [] as $key => $dropdown) {
 			if ($dropdown instanceof Closure) {
 				$area['dropdowns'][$key] = [
 					'options' => $dropdown
@@ -188,22 +184,6 @@ class Loader
 		}
 
 		return $area;
-	}
-
-	/**
-	 * Loads a particular section definition
-	 */
-	public function section(string $name): array|null
-	{
-		return $this->resolve($this->extension('sections', $name));
-	}
-
-	/**
-	 * Loads all section defintions
-	 */
-	public function sections(): array
-	{
-		return $this->resolveAll($this->extensions('sections'));
 	}
 
 	/**

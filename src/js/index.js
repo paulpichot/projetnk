@@ -1,7 +1,8 @@
 import { gsap } from 'gsap';
 
-// En-tête (logo, menu) : présent sur toutes les pages et jamais remplacé, initialisé une seule fois
+// En-tête (bandeau de campagne, logo, menu) : présent sur toutes les pages et jamais remplacé, initialisé une seule fois
 const layout = [
+    { selector: '[data-campaign-goal]', load: () => import('./custom/campaign-bar').then((m) => m.initializeCampaignBar) },
     { selector: '.header__toggle', load: () => import('./custom/menu').then((m) => m.initializeMenu) },
     { selector: '.nav__list', load: () => import('./custom/nav').then((m) => m.initializeNav) },
     { selector: '.nav__cta', load: () => import('./custom/cta').then((m) => m.initializeCta) },

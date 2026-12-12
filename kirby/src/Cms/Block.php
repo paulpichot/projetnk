@@ -5,53 +5,38 @@ namespace Kirby\Cms;
 use Kirby\Content\Content;
 use Kirby\Content\Field;
 use Kirby\Exception\InvalidArgumentException;
+use Kirby\Toolkit\BlockCollectionAccess;
 use Kirby\Toolkit\Str;
+use Stringable;
 use Throwable;
 
 /**
  * Represents a single block
  * which can be inspected further or
  * converted to HTML
- * @since 3.5.0
  *
- * @package   Kirby Cms
- * @author    Bastian Allgeier <bastian@getkirby.com>
- * @link      https://getkirby.com
  * @copyright Bastian Allgeier
  * @license   https://getkirby.com/license
+ * @since     3.5.0
+ *
+ * @extends Item<Blocks>
  */
-class Block extends Item
+class Block extends Item implements Stringable
 {
 	use HasMethods;
+	use HasModels;
 
-	public const ITEMS_CLASS = Blocks::class;
-
-	/**
-	 * Registry with all block models
-	 */
-	public static array $models = [];
+	public const string ITEMS_CLASS = Blocks::class;
 
 	protected Content $content;
 	protected bool $isHidden;
 	protected string $type;
 
 	/**
-	 * Proxy for content fields
-	 */
-	public function __call(string $method, array $args = []): mixed
-	{
-		// block methods
-		if ($this->hasMethod($method)) {
-			return $this->callMethod($method, $args);
-		}
-
-		return $this->content()->get($method);
-	}
-
-	/**
 	 * Creates a new block object
 	 *
-	 * @throws \Kirby\Exception\InvalidArgumentException
+	 * @param array<string, mixed> $params
+	 * @throws InvalidArgumentException If the block type is missing
 	 */
 	public function __construct(array $params)
 	{
@@ -65,7 +50,9 @@ class Block extends Item
 		// @codeCoverageIgnoreEnd
 
 		if (isset($params['type']) === false) {
-			throw new InvalidArgumentException('The block type is missing');
+			throw new InvalidArgumentException(
+				message: 'The block type is missing'
+			);
 		}
 
 		// make sure the content is always defined as array to keep
@@ -79,6 +66,19 @@ class Block extends Item
 
 		// create the content object
 		$this->content = new Content($params['content'], $this->parent);
+	}
+
+	/**
+	 * Proxy for content fields
+	 */
+	public function __call(string $method, array $args = []): mixed
+	{
+		// block methods
+		if ($this->hasMethod($method) === true) {
+			return $this->callMethod($method, $args);
+		}
+
+		return $this->content()->get($method);
 	}
 
 	/**
@@ -99,7 +99,10 @@ class Block extends Item
 
 	/**
 	 * Controller for the block snippet
+	 *
+	 * @return array{block: static, content: Content, data: static, id: string, prev: Block|null, next: Block|null}
 	 */
+	#[BlockCollectionAccess]
 	public function controller(): array
 	{
 		return [
@@ -125,35 +128,13 @@ class Block extends Item
 
 	/**
 	 * Constructs a block object with registering blocks models
-	 * @internal
 	 *
-	 * @throws \Kirby\Exception\InvalidArgumentException
+	 * @param array<string, mixed> $params
+	 * @throws InvalidArgumentException If the block type is missing
 	 */
 	public static function factory(array $params): static
 	{
-		$type = $params['type'] ?? null;
-
-		if (
-			empty($type) === false &&
-			$class = (static::$models[$type] ?? null)
-		) {
-			$object = new $class($params);
-
-			if ($object instanceof self) {
-				return $object;
-			}
-		}
-
-		// default model for blocks
-		if ($class = (static::$models['default'] ?? null)) {
-			$object = new $class($params);
-
-			if ($object instanceof self) {
-				return $object;
-			}
-		}
-
-		return new static($params);
+		return static::model($params['type'] ?? 'default', $params);
 	}
 
 	/**
@@ -161,7 +142,7 @@ class Block extends Item
 	 */
 	public function isEmpty(): bool
 	{
-		return empty($this->content()->toArray());
+		return $this->content()->toArray() === [];
 	}
 
 	/**
@@ -182,24 +163,22 @@ class Block extends Item
 	}
 
 	/**
-	 * Returns the sibling collection that filtered by block status
+	 * Returns the sibling collection filtered by block status
 	 */
 	protected function siblingsCollection(): Blocks
 	{
-		return $this->siblings->filter('isHidden', $this->isHidden());
-	}
+		$isHidden = $this->isHidden();
 
-	/**
-	 * Returns the block type
-	 */
-	public function type(): string
-	{
-		return $this->type;
+		return $this->siblings->filter(
+			fn ($block) => $block->isHidden() === $isHidden
+		);
 	}
 
 	/**
 	 * The result is being sent to the editor
 	 * via the API in the panel
+	 *
+	 * @return array{content: array<string, mixed>, id: string, isHidden: bool, type: string}
 	 */
 	public function toArray(): array
 	{
@@ -217,6 +196,7 @@ class Block extends Item
 	 * object. This can be used further
 	 * with all available field methods
 	 */
+	#[BlockCollectionAccess]
 	public function toField(): Field
 	{
 		return new Field($this->parent(), $this->id(), $this->toHtml());
@@ -225,10 +205,12 @@ class Block extends Item
 	/**
 	 * Converts the block to HTML
 	 */
+	#[BlockCollectionAccess]
 	public function toHtml(): string
 	{
+		$kirby = $this->parent()->kirby();
+
 		try {
-			$kirby = $this->parent()->kirby();
 			return (string)$kirby->snippet(
 				'blocks/' . $this->type(),
 				$this->controller(),
@@ -236,10 +218,20 @@ class Block extends Item
 			);
 		} catch (Throwable $e) {
 			if ($kirby->option('debug') === true) {
-				return '<p>Block error: "' . $e->getMessage() . '" in block type: "' . $this->type() . '"</p>';
+				throw $e;
 			}
+
+			error_log($e);
 
 			return '';
 		}
+	}
+
+	/**
+	 * Returns the block type
+	 */
+	public function type(): string
+	{
+		return $this->type;
 	}
 }

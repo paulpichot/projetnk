@@ -2,33 +2,42 @@
 
 namespace Kirby\Exception;
 
-use Kirby\Cms\App;
+use Closure;
+use Error;
 use Kirby\Http\Environment;
 use Kirby\Toolkit\I18n;
 use Kirby\Toolkit\Str;
+use Throwable;
 
 /**
- * Exception
  * Thrown for general exceptions and extended by
  * other exception classes
  *
- * @package   Kirby Exception
- * @author    Nico Hoffmann <nico@getkirby.com>
- * @link      https://getkirby.com
  * @copyright Bastian Allgeier
  * @license   https://opensource.org/licenses/MIT
  */
 class Exception extends \Exception
 {
 	/**
-	 * Data variables that can be used inside the exception message
+	 * Prefix for the exception key (e.g. 'error.general')
 	 */
-	protected array $data;
+	protected const PREFIX = 'error.';
 
 	/**
-	 * HTTP code that corresponds with the exception
+	 * Defaults that can be overridden by specific exception classes
 	 */
-	protected int $httpCode;
+	protected static array $defaultData = [];
+	protected static array $defaultDetails = [];
+	protected static string $defaultFallback = 'An error occurred';
+	protected static int $defaultHttpCode = 500;
+	protected static string $defaultKey = 'general';
+
+	/**
+	 * Data variables that can be used inside the exception message
+	 *
+	 * @var array<string, mixed>
+	 */
+	protected array $data;
 
 	/**
 	 * Additional details that are not included in the exception message
@@ -36,118 +45,104 @@ class Exception extends \Exception
 	protected array $details;
 
 	/**
-	 * Whether the exception message could be translated
-	 * into the user's language
+	 * Message used when the key has no translation
 	 */
-	protected bool $isTranslated = true;
+	protected string|null $fallback = null;
 
 	/**
-	 * Defaults that can be overridden by specific
-	 * exception classes
+	 * HTTP code that corresponds with the exception
 	 */
-	protected static string $defaultKey = 'general';
-	protected static string $defaultFallback = 'An error occurred';
-	protected static array $defaultData = [];
-	protected static int $defaultHttpCode = 500;
-	protected static array $defaultDetails = [];
+	protected int $httpCode;
 
 	/**
-	 * Prefix for the exception key (e.g. 'error.general')
+	 * Key to resolve the translated message from i18n strings
 	 */
-	private static string $prefix = 'error';
+	protected string|null $key = null;
 
 	/**
-	 * Class constructor
-	 *
-	 * @param array|string $args Full option array ('key', 'translate', 'fallback',
-	 *                           'data', 'httpCode', 'details' and 'previous') or
-	 *                           just the message string
+	 * Whether to resolve the message from the key
 	 */
-	public function __construct(array|string $args = [])
-	{
-		// set data and httpCode from provided arguments or defaults
-		$this->data     = $args['data']     ?? static::$defaultData;
-		$this->httpCode = $args['httpCode'] ?? static::$defaultHttpCode;
-		$this->details  = $args['details']  ?? static::$defaultDetails;
+	protected bool $translate = true;
 
-		// define the Exception key
-		$key = $args['key'] ?? static::$defaultKey;
+	public function __construct(
+		string|null $message = null,
+		string|null $key = null,
+		array|null $data = null,
+		array|null $details = null,
+		string|null $fallback = null,
+		int|null $httpCode = null,
+		Throwable|null $previous = null,
+		bool $translate = true
+	) {
+		$this->data     = $data ?? static::$defaultData;
+		$this->httpCode = $httpCode ?? static::$defaultHttpCode;
+		$this->details  = $details ?? static::$defaultDetails;
+		$this->key      = $key;
 
-		if (Str::startsWith($key, self::$prefix . '.') === false) {
-			$key = self::$prefix . '.' . $key;
+		parent::__construct($message ?? '', 0, $previous);
+
+		// the code and the message are both built from the key and
+		// are unset here, so that reading either goes through
+		// `::__get()`. Prefixing the code, translating the key and
+		// templating the result are by far the most expensive part
+		// of building an exception, and an exception that is used
+		// as control flow is dropped without reading either.
+		unset($this->code);
+
+		// a message that was passed in needs no resolution
+		if ($message === null) {
+			$this->fallback  = $fallback;
+			$this->translate = $translate;
+
+			unset($this->message);
 		}
-
-		if (is_string($args) === true) {
-			$this->isTranslated = false;
-			parent::__construct($args);
-		} else {
-			// define whether message can/should be translated
-			$translate =
-				($args['translate'] ?? true) === true &&
-				class_exists(App::class) === true;
-
-			// fallback waterfall for message string
-			$message = null;
-
-			if ($translate === true) {
-				// 1. translation for provided key in current language
-				// 2. translation for provided key in default language
-				if (isset($args['key']) === true) {
-					$message = I18n::translate(self::$prefix . '.' . $args['key']);
-					$this->isTranslated = true;
-				}
-			}
-
-			// 3. provided fallback message
-			if ($message === null) {
-				$message = $args['fallback'] ?? null;
-				$this->isTranslated = false;
-			}
-
-			if ($translate === true) {
-				// 4. translation for default key in current language
-				// 5. translation for default key in default language
-				if ($message === null) {
-					$message = I18n::translate(self::$prefix . '.' . static::$defaultKey);
-					$this->isTranslated = true;
-				}
-			}
-
-			// 6. default fallback message
-			if ($message === null) {
-				$message = static::$defaultFallback;
-				$this->isTranslated = false;
-			}
-
-			// format message with passed data
-			$message = Str::template($message, $this->data, ['fallback' => '-']);
-
-			// handover to Exception parent class constructor
-			parent::__construct($message, 0, $args['previous'] ?? null);
-		}
-
-		// set the Exception code to the key
-		$this->code = $key;
 	}
 
-	/**
-	 * Returns the file in which the Exception was created
-	 * relative to the document root
-	 */
-	final public function getFileRelative(): string
+	public function __debugInfo(): array
 	{
-		$file    = $this->getFile();
-		$docRoot = Environment::getGlobally('DOCUMENT_ROOT');
-
-		if (empty($docRoot) === false) {
-			$file = ltrim(Str::after($file, $docRoot), '/');
+		// PHP cannot propagate exceptions out of `__debugInfo()`,
+		// so a message that fails to resolve must not throw here
+		try {
+			$this->resolve();
+		} catch (Throwable) {
+			// the unresolved properties stay out of the dump
 		}
 
-		return $file;
+		return (array)$this;
+	}
+
+	public function __get(string $name): mixed
+	{
+		return match ($name) {
+			'code'    => $this->code = $this->code(),
+			'message' => $this->message = $this->message(),
+			default   => throw new Error(
+				'Cannot access property ' . static::class . '::$' . $name
+			)
+		};
+	}
+
+	public function __serialize(): array
+	{
+		$this->resolve();
+		return (array)$this;
+	}
+
+	protected function code(): string
+	{
+		$code = $this->key ?? static::$defaultKey;
+
+		if (str_starts_with($code, self::PREFIX) === true) {
+			return $code;
+		}
+
+		return self::PREFIX . $code;
 	}
 
 	/**
 	 * Returns the data variables from the message
+	 *
+	 * @return array<string, mixed>
 	 */
 	final public function getData(): array
 	{
@@ -160,15 +155,34 @@ class Exception extends \Exception
 	 */
 	final public function getDetails(): array
 	{
-		return $this->details;
+		$details = $this->details;
+
+		foreach ($details as $key => $detail) {
+			if ($detail instanceof Throwable) {
+				$details[$key] = [
+					'label'   => $key,
+					'message' => $detail->getMessage(),
+				];
+			}
+		}
+
+		return $details;
 	}
 
 	/**
-	 * Returns the exception key (error type)
+	 * Returns the file in which the Exception was created
+	 * relative to the document root
 	 */
-	final public function getKey(): string
+	final public function getFileRelative(): string
 	{
-		return $this->getCode();
+		$file = $this->getFile();
+		$root = Environment::getGlobally('DOCUMENT_ROOT');
+
+		if ($root === null || $root === '') {
+			return $file;
+		}
+
+		return ltrim(Str::after($file, $root), '/');
 	}
 
 	/**
@@ -181,12 +195,45 @@ class Exception extends \Exception
 	}
 
 	/**
-	 * Returns whether the exception message could
-	 * be translated into the user's language
+	 * Returns the exception key (error type)
 	 */
-	final public function isTranslated(): bool
+	final public function getKey(): string
 	{
-		return $this->isTranslated;
+		return $this->getCode();
+	}
+
+	/**
+	 * Builds the message. The first source that yields one wins:
+	 *
+	 * a. the translation for the given key
+	 * b. the fallback message of the call site
+	 * c. the translation for the default key of the class
+	 * d. the default fallback message of the class
+	 */
+	protected function message(): string
+	{
+		$message =
+			$this->translation($this->key) ??
+			$this->fallback ??
+			$this->translation(static::$defaultKey) ??
+			static::$defaultFallback;
+
+		// fill the placeholders of the message with the data
+		return Str::template($message, $this->data, ['fallback' => '-']);
+	}
+
+	/**
+	 * Puts every lazy property in place
+	 */
+	protected function resolve(): void
+	{
+		if (isset($this->code) === false) {
+			$this->code = $this->code();
+		}
+
+		if (isset($this->message) === false) {
+			$this->message = $this->message();
+		}
 	}
 
 	/**
@@ -203,5 +250,17 @@ class Exception extends \Exception
 			'details'   => $this->getDetails(),
 			'code'      => $this->getHttpCode()
 		];
+	}
+
+	/**
+	 * Translates a single message key
+	 */
+	protected function translation(string|null $key): string|array|Closure|null
+	{
+		if ($this->translate === false || $key === null) {
+			return null;
+		}
+
+		return I18n::translate(self::PREFIX . $key);
 	}
 }

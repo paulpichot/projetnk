@@ -12,18 +12,15 @@ use Kirby\Toolkit\Str;
  * like the ip address, language, user agent and more
  * of the current visitor
  *
- * @package   Kirby Http
- * @author    Bastian Allgeier <bastian@getkirby.com>
- * @link      https://getkirby.com
  * @copyright Bastian Allgeier
  * @license   https://opensource.org/licenses/MIT
  */
 class Visitor
 {
-	protected string|null $ip = null;
-	protected string|null $userAgent = null;
 	protected string|null $acceptedLanguage = null;
 	protected string|null $acceptedMimeType = null;
+	protected string|null $ip = null;
+	protected string|null $userAgent = null;
 
 	/**
 	 * Creates a new visitor object.
@@ -54,7 +51,7 @@ class Visitor
 	 * provided or returns the user's
 	 * accepted language otherwise
 	 *
-	 * @return $this|\Kirby\Toolkit\Obj|null
+	 * @return $this|Obj|null
 	 */
 	public function acceptedLanguage(
 		string|null $acceptedLanguage = null
@@ -70,6 +67,8 @@ class Visitor
 	/**
 	 * Returns an array of all accepted languages
 	 * including their quality and locale
+	 *
+	 * @return Collection<Obj>
 	 */
 	public function acceptedLanguages(): Collection
 	{
@@ -79,8 +78,8 @@ class Visitor
 		foreach ($accepted as $language) {
 			$value  = $language['value'];
 			$parts  = Str::split($value, '-');
-			$code   = isset($parts[0]) ? Str::lower($parts[0]) : null;
-			$region = isset($parts[1]) ? Str::upper($parts[1]) : null;
+			$code   = isset($parts[0]) === true ? Str::lower($parts[0]) : null;
+			$region = isset($parts[1]) === true ? Str::upper($parts[1]) : null;
 			$locale = $region ? $code . '_' . $region : $code;
 
 			$languages[$locale] = new Obj([
@@ -93,6 +92,44 @@ class Visitor
 		}
 
 		return new Collection($languages);
+	}
+
+	/**
+	 * Sets the accepted mime type if
+	 * provided or returns the user's
+	 * accepted mime type otherwise
+	 *
+	 * @return $this|Obj|null
+	 */
+	public function acceptedMimeType(
+		string|null $acceptedMimeType = null
+	): static|Obj|null {
+		if ($acceptedMimeType === null) {
+			return $this->acceptedMimeTypes()->first();
+		}
+
+		$this->acceptedMimeType = $acceptedMimeType;
+		return $this;
+	}
+
+	/**
+	 * Returns a collection of all accepted mime types
+	 *
+	 * @return Collection<Obj>
+	 */
+	public function acceptedMimeTypes(): Collection
+	{
+		$accepted = Str::accepted($this->acceptedMimeType);
+		$mimes    = [];
+
+		foreach ($accepted as $mime) {
+			$mimes[$mime['value']] = new Obj([
+				'type'    => $mime['value'],
+				'quality' => $mime['quality'],
+			]);
+		}
+
+		return new Collection($mimes);
 	}
 
 	/**
@@ -112,42 +149,6 @@ class Visitor
 	}
 
 	/**
-	 * Sets the accepted mime type if
-	 * provided or returns the user's
-	 * accepted mime type otherwise
-	 *
-	 * @return $this|\Kirby\Toolkit\Obj|null
-	 */
-	public function acceptedMimeType(
-		string|null $acceptedMimeType = null
-	): static|Obj|null {
-		if ($acceptedMimeType === null) {
-			return $this->acceptedMimeTypes()->first();
-		}
-
-		$this->acceptedMimeType = $acceptedMimeType;
-		return $this;
-	}
-
-	/**
-	 * Returns a collection of all accepted mime types
-	 */
-	public function acceptedMimeTypes(): Collection
-	{
-		$accepted = Str::accepted($this->acceptedMimeType);
-		$mimes    = [];
-
-		foreach ($accepted as $mime) {
-			$mimes[$mime['value']] = new Obj([
-				'type'     => $mime['value'],
-				'quality'  => $mime['quality'],
-			]);
-		}
-
-		return new Collection($mimes);
-	}
-
-	/**
 	 * Checks if the user accepts the given mime type
 	 */
 	public function acceptsMimeType(string $mimeType): bool
@@ -156,25 +157,50 @@ class Visitor
 	}
 
 	/**
+	 * Sets the ip address if provided
+	 * or returns the ip of the current
+	 * visitor otherwise
+	 *
+	 * @return $this|string|null
+	 */
+	public function ip(
+		string|null $ip = null,
+		bool $hash = false
+	): static|string|null {
+		if ($ip === null) {
+			if ($hash === true) {
+				// only use the first 50 chars to ensure privacy
+				$hash = hash('sha256', $this->ip);
+				return substr($hash, 0, 50);
+			}
+
+			return $this->ip;
+		}
+
+		$this->ip = $ip;
+		return $this;
+	}
+
+	/**
 	 * Returns the MIME type from the provided list that
 	 * is most accepted (= preferred) by the visitor
 	 * @since 3.3.0
 	 *
-	 * @param string ...$mimeTypes MIME types to query for
+	 * @param ...$mimeTypes MIME types to query for
 	 * @return string|null Preferred MIME type
 	 */
 	public function preferredMimeType(string ...$mimeTypes): string|null
 	{
-		foreach ($this->acceptedMimeTypes() as $acceptedMime) {
+		foreach ($this->acceptedMimeTypes() as $accepted) {
 			// look for direct matches
-			if (in_array($acceptedMime->type(), $mimeTypes)) {
-				return $acceptedMime->type();
+			if (in_array($accepted->type(), $mimeTypes, true) === true) {
+				return $accepted->type();
 			}
 
 			// test each option against wildcard `Accept` values
-			foreach ($mimeTypes as $expectedMime) {
-				if (Mime::matches($expectedMime, $acceptedMime->type()) === true) {
-					return $expectedMime;
+			foreach ($mimeTypes as $expected) {
+				if (Mime::matches($expected, $accepted->type()) === true) {
+					return $expected;
 				}
 			}
 		}
@@ -191,23 +217,6 @@ class Visitor
 	{
 		$preferred = $this->preferredMimeType('application/json', 'text/html');
 		return $preferred === 'application/json';
-	}
-
-	/**
-	 * Sets the ip address if provided
-	 * or returns the ip of the current
-	 * visitor otherwise
-	 *
-	 * @return $this|string|null
-	 */
-	public function ip(string|null $ip = null): static|string|null
-	{
-		if ($ip === null) {
-			return $this->ip;
-		}
-
-		$this->ip = $ip;
-		return $this;
 	}
 
 	/**

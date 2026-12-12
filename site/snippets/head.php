@@ -1,6 +1,8 @@
 <!DOCTYPE html>
-<html lang="fr" class="scroll-smooth max-lg:[&.is-menu-open]:overflow-hidden" itemscope itemtype="https://schema.org/WebPage">
+<html lang="fr" class="scroll-smooth max-lg:[&.is-menu-open]:overflow-hidden">
 <head>
+	<meta charset="UTF-8">
+	<meta name="viewport" content="width=device-width, initial-scale=1.0">
     <script>
         document.documentElement.classList.add('js');
         <?php if ($page->isHomePage()): ?>
@@ -9,12 +11,7 @@
         <?php endif ?>
     </script>
     <?php snippet('seo/head'); ?>
-	<meta charset="UTF-8">
 	<meta http-equiv="X-UA-Compatible" content="IE=edge">
-	<meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <?php if (in_array($page->intendedTemplate()->name(), ['support-private', 'confirmation'])): ?>
-        <meta name="robots" content="noindex, nofollow">
-    <?php endif ?>
     <?php /* Site prévu en clair uniquement : pas d'assombrissement automatique (mode sombre forcé de Chrome Android,
              Samsung Internet…) ; barre du navigateur mobile teintée en ivoire */ ?>
     <meta name="color-scheme" content="only light">

@@ -11,6 +11,9 @@ use Kirby\Http\Response;
  * Configuration dans site/config/newsletter.php (non versionné, voir newsletter.example.php).
  */
 Kirby::plugin('projetnk/newsletter', [
+    'options' => [
+        'cache' => true,
+    ],
     'routes' => [
         [
             'pattern' => 'newsletter',
@@ -21,23 +24,38 @@ Kirby::plugin('projetnk/newsletter', [
                 $email = filter_var(get('email'), FILTER_VALIDATE_EMAIL);
                 $ok = false;
                 $message = 'Cette adresse e-mail n’est pas valide.';
+                $success = 'Dernière étape : cliquez sur le lien de l’e-mail que nous venons de vous envoyer pour confirmer votre inscription (pensez à vérifier vos spams).';
                 $detail = null;
 
-                if (!$config) {
+                // Anti-robots : champ caché rempli = robot, réponse de succès sans appel à Brevo ; au-delà de
+                // 10 envois par heure depuis la même adresse IP, refus
+                $cache = kirby()->cache('projetnk.newsletter');
+                $key = md5(kirby()->visitor()->ip());
+                $tries = $cache->get($key, 0) + 1;
+                $cache->set($key, $tries, 60);
+
+                if (get('website')) {
+                    $ok = true;
+                    $message = $success;
+                } elseif ($tries > 10) {
+                    $message = 'Trop de tentatives, réessayez dans une heure.';
+                } elseif (!$config) {
                     $message = 'Un souci technique nous empêche de vous inscrire, réessayez plus tard.';
                     $detail = match (true) {
                         !is_file($file) => 'site/config/newsletter.php introuvable',
                         !is_readable($file) => 'site/config/newsletter.php illisible (droits du fichier)',
                         default => 'site/config/newsletter.php ne renvoie pas de tableau (return [ … ];)',
                     };
-                } elseif (!is_array($config) || empty($config['brevo_key']) || empty($config['brevo_list']) || empty($config['brevo_template'])) {
+                } elseif (!is_array($config) || empty($config['brevo_key']) || empty($config['brevo_list'])) {
                     $config = is_array($config) ? $config : [];
                     $message = 'Un souci technique nous empêche de vous inscrire, réessayez plus tard.';
-                    $detail = 'site/config/newsletter.php incomplet : brevo_key, brevo_list et brevo_template sont requis';
+                    $detail = 'site/config/newsletter.php incomplet : brevo_key et brevo_list sont requis';
                 } elseif ($email) {
                     // Page ouverte après la confirmation : celle du site (gabarit confirmation), sinon l'accueil
                     $redirect = $config['brevo_redirect'] ?? site()->children()->template('confirmation')->first()?->url() ?? site()->url();
-                    $curl = curl_init('https://api.brevo.com/v3/contacts/doubleOptinConfirmation');
+                    // Sans modèle de double opt-in (brevo_template vide) : inscription simple, ajout direct à la liste
+                    $doi = !empty($config['brevo_template']);
+                    $curl = curl_init('https://api.brevo.com/v3/contacts' . ($doi ? '/doubleOptinConfirmation' : ''));
                     curl_setopt_array($curl, [
                         CURLOPT_POST => true,
                         CURLOPT_RETURNTRANSFER => true,
@@ -46,11 +64,15 @@ Kirby::plugin('projetnk/newsletter', [
                             'content-type: application/json',
                             'api-key: ' . $config['brevo_key'],
                         ],
-                        CURLOPT_POSTFIELDS => json_encode([
+                        CURLOPT_POSTFIELDS => json_encode($doi ? [
                             'email' => $email,
                             'includeListIds' => [(int)$config['brevo_list']],
-                            'templateId' => (int)($config['brevo_template'] ?? 0),
+                            'templateId' => (int)$config['brevo_template'],
                             'redirectionUrl' => $redirect,
+                        ] : [
+                            'email' => $email,
+                            'listIds' => [(int)$config['brevo_list']],
+                            'updateEnabled' => true,
                         ]),
                     ]);
                     $body = curl_exec($curl);
@@ -59,7 +81,7 @@ Kirby::plugin('projetnk/newsletter', [
                     curl_close($curl);
 
                     $ok = $status >= 200 && $status < 300;
-                    $message = $ok ? 'Consultez votre boîte mail : nous venons de vous envoyer un message pour confirmer votre inscription.' : 'Un souci technique nous empêche de vous inscrire, réessayez plus tard.';
+                    $message = $ok ? $success : 'Un souci technique nous empêche de vous inscrire, réessayez plus tard.';
                     $detail = match (true) {
                         $ok => null,
                         $status === 0 => 'Brevo injoignable : ' . $error,
@@ -76,7 +98,8 @@ Kirby::plugin('projetnk/newsletter', [
                 }
 
                 if (str_contains(kirby()->request()->header('Accept') ?? '', 'application/json')) {
-                    return Response::json(['ok' => $ok, 'message' => $message, 'detail' => $detail], $ok ? 200 : 400);
+                    // Détail de l'erreur renvoyé seulement en debug (chemins de configuration, réponse de Brevo)
+                    return Response::json(['ok' => $ok, 'message' => $message, 'detail' => ($config['debug'] ?? false) ? $detail : null], $ok ? 200 : 400);
                 }
 
                 return go(kirby()->request()->header('Referer') ?? site()->url());

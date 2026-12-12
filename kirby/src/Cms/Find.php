@@ -4,6 +4,7 @@ namespace Kirby\Cms;
 
 use Kirby\Exception\InvalidArgumentException;
 use Kirby\Exception\NotFoundException;
+use Kirby\Exception\UserNotFoundException;
 use Kirby\Toolkit\Str;
 
 /**
@@ -11,9 +12,6 @@ use Kirby\Toolkit\Str;
  * the Panel to find models and parents
  * based on request paths
  *
- * @package   Kirby Cms
- * @author    Bastian Allgeier <bastian@getkirby.com>
- * @link      https://getkirby.com
  * @copyright Bastian Allgeier
  * @license   https://getkirby.com/license
  */
@@ -23,8 +21,8 @@ class Find
 	 * Returns the file object for the given
 	 * parent path and filename
 	 *
-	 * @param string $path Path to file's parent model
-	 * @throws \Kirby\Exception\NotFoundException if the file cannot be found
+	 * @param $path Path to file's parent model
+	 * @throws NotFoundException if the file cannot be found
 	 */
 	public static function file(
 		string $path,
@@ -38,19 +36,17 @@ class Find
 			return $file;
 		}
 
-		throw new NotFoundException([
-			'key'  => 'file.notFound',
-			'data' => [
-				'filename' => $filename
-			]
-		]);
+		throw new NotFoundException(
+			key: 'file.notFound',
+			data: ['filename' => $filename]
+		);
 	}
 
 	/**
 	 * Returns the language object for the given code
 	 *
-	 * @param string $code Language code
-	 * @throws \Kirby\Exception\NotFoundException if the language cannot be found
+	 * @param $code Language code
+	 * @throws NotFoundException if the language cannot be found
 	 */
 	public static function language(string $code): Language|null
 	{
@@ -58,24 +54,22 @@ class Find
 			return $language;
 		}
 
-		throw new NotFoundException([
-			'key'  => 'language.notFound',
-			'data' => [
-				'code' => $code
-			]
-		]);
+		throw new NotFoundException(
+			key: 'language.notFound',
+			data: ['code' => $code]
+		);
 	}
 
 	/**
 	 * Returns the page object for the given id
 	 *
-	 * @param string $id Page's id
-	 * @throws \Kirby\Exception\NotFoundException if the page cannot be found
+	 * @param $id Page's id
+	 * @throws NotFoundException if the page cannot be found
 	 */
 	public static function page(string $id): Page|null
 	{
 		// decode API ID encoding
-		$id    = str_replace(['+', ' '], '/', $id);
+		$id    = str_replace(['+', ' '], '/', rawurldecode($id));
 		$kirby = App::instance();
 		$page  = $kirby->page($id, null, true);
 
@@ -83,25 +77,26 @@ class Find
 			return $page;
 		}
 
-		throw new NotFoundException([
-			'key'  => 'page.notFound',
-			'data' => [
-				'slug' => $id
-			]
-		]);
+		throw new NotFoundException(
+			key: 'page.notFound',
+			data: ['slug' => $id]
+		);
 	}
 
 	/**
 	 * Returns the model's object for the given path
 	 *
-	 * @param string $path Path to parent model
-	 * @throws \Kirby\Exception\InvalidArgumentException if the model type is invalid
-	 * @throws \Kirby\Exception\NotFoundException if the model cannot be found
+	 * @param $path Path to parent model
+	 * @throws InvalidArgumentException if the model type is invalid
+	 * @throws NotFoundException if the model cannot be found
 	 */
 	public static function parent(string $path): ModelWithContent
 	{
-		$path       = trim($path, '/');
-		$modelType  = in_array($path, ['site', 'account']) ? $path : trim(dirname($path), '/');
+		$path      = trim($path, '/');
+		$modelType = match ($path) {
+			'site', 'account' => $path,
+			default           => trim(dirname($path), '/')
+		};
 		$modelTypes = [
 			'site'    => 'site',
 			'users'   => 'user',
@@ -118,20 +113,71 @@ class Find
 		$kirby = App::instance();
 
 		$model = match ($modelName) {
-			'site'    => $kirby->site(),
+			'site'    => static::site(),
 			'account' => static::user(),
 			'page'    => static::page(basename($path)),
 			// regular expression to split the path at the last
 			// occurrence of /files/ which separates parent path
 			// and filename
 			'file'    => static::file(...preg_split('$.*\K(/files/)$', $path)),
-			'user'    => $kirby->user(basename($path)),
-			default   => throw new InvalidArgumentException('Invalid model type: ' . $modelType)
+			'user'    => static::user(basename($path)),
+			default   => throw new InvalidArgumentException(
+				message: 'Invalid model type: ' . $modelType
+			)
 		};
 
-		return $model ?? throw new NotFoundException([
-			'key' => $modelName . '.undefined'
-		]);
+		return $model ?? throw new NotFoundException(
+			key: $modelName . '.undefined'
+		);
+	}
+
+	/**
+	 * Returns the role object for the given name
+	 *
+	 * @param $name Role name/id
+	 * @throws NotFoundException if the role cannot be found
+	 */
+	public static function role(string $name): Role
+	{
+		$role = App::instance()->role($name);
+
+		if ($role?->isAccessible() === true) {
+			return $role;
+		}
+
+		throw new NotFoundException(
+			key: 'role.notFound',
+			data: ['name' => $name]
+		);
+	}
+
+	/**
+	 * Returns all accessible roles
+	 *
+	 * @since 5.4.0
+	 */
+	public static function roles(): Roles
+	{
+		return App::instance()->roles()->filter('isAccessible', true);
+	}
+
+	/**
+	 * Returns the site object if the site is accessible
+	 *
+	 * @throws NotFoundException if the site cannot be accessed
+	 * @since 5.4.0
+	 */
+	public static function site(): Site
+	{
+		$site = App::instance()->site();
+
+		if ($site->isAccessible() === true) {
+			return $site;
+		}
+
+		throw new NotFoundException(
+			key: 'site.notAccessible'
+		);
 	}
 
 	/**
@@ -139,10 +185,10 @@ class Find
 	 * returns the current authenticated user if no
 	 * id is passed
 	 *
-	 * @param string|null $id User's id
-	 * @throws \Kirby\Exception\NotFoundException if the user for the given id cannot be found
+	 * @param $id User's id
+	 * @throws NotFoundException if the user for the given id cannot be found
 	 */
-	public static function user(string|null $id = null): User|null
+	public static function user(string|null $id = null): User
 	{
 		// account is a reserved word to find the current
 		// user. It's used in various API and area routes.
@@ -159,17 +205,32 @@ class Find
 				$kirby->option('api.allowImpersonation', false)
 			);
 
-			return $user ?? throw new NotFoundException([
-				'key' => 'user.undefined'
-			]);
+			if ($user?->isAccessible() === true) {
+				return $user;
+			}
+
+			throw new NotFoundException(
+				key: 'user.undefined'
+			);
 		}
 
 		// get a specific user by id
-		return $kirby->user($id) ?? throw new NotFoundException([
-			'key'  => 'user.notFound',
-			'data' => [
-				'name' => $id
-			]
-		]);
+		$user = $kirby->user($id);
+
+		if ($user?->isAccessible() === true) {
+			return $user;
+		}
+
+		throw new UserNotFoundException($id);
+	}
+
+	/**
+	 * Returns all accessible users
+	 *
+	 * @since 5.4.0
+	 */
+	public static function users(): Users
+	{
+		return App::instance()->users()->filter('isListable', true);
 	}
 }

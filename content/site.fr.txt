@@ -14,6 +14,10 @@ Rgive-url: https://soutenir.projetnk.org
 
 ----
 
+Launch-mode: true
+
+----
+
 Logoblack: - file://zGKqQPh2qzeigO0X
 
 ----
@@ -104,9 +108,6 @@ Menulegal:
 - 
   title: Politique de confidentialité
   link: page://7YgKviDf5GSO9Jsy
-- 
-  title: Gestion des cookies
-  link: page://e6REu90OHywKhKN0
 
 ----
 

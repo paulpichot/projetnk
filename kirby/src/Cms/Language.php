@@ -5,12 +5,12 @@ namespace Kirby\Cms;
 use Kirby\Data\Data;
 use Kirby\Exception\Exception;
 use Kirby\Exception\InvalidArgumentException;
-use Kirby\Exception\LogicException;
-use Kirby\Exception\PermissionException;
+use Kirby\Exception\NotFoundException;
 use Kirby\Filesystem\F;
+use Kirby\Guards\LanguageGuards;
+use Kirby\Toolkit\BlockCollectionAccess;
 use Kirby\Toolkit\Locale;
 use Kirby\Toolkit\Str;
-use Throwable;
 
 /**
  * The `$language` object represents
@@ -22,15 +22,19 @@ use Throwable;
  * get translation strings and many
  * more things.
  *
- * @package   Kirby Cms
- * @author    Bastian Allgeier <bastian@getkirby.com>
- * @link      https://getkirby.com
  * @copyright Bastian Allgeier
  * @license   https://getkirby.com/license
+ *
+ * @use HasSiblings<Languages>
  */
-class Language
+class Language extends Model
 {
 	use HasSiblings;
+
+	/**
+	 * Short human-readable version used in template queries
+	 */
+	public const string CLASS_ALIAS = 'language';
 
 	/**
 	 * The parent Kirby instance
@@ -39,9 +43,18 @@ class Language
 
 	protected string $code;
 	protected bool $default;
+
+	/**
+	 * @var 'ltr'|'rtl'
+	 */
 	protected string $direction;
+
+	/**
+	 * @var array<int|string, string>
+	 */
 	protected array $locale;
 	protected string $name;
+	protected bool $single;
 	protected array $slugs;
 	protected array $smartypants;
 	protected array $translations;
@@ -49,18 +62,23 @@ class Language
 
 	/**
 	 * Creates a new language object
+	 *
+	 * @param array<string, mixed> $props
 	 */
 	public function __construct(array $props)
 	{
 		if (isset($props['code']) === false) {
-			throw new InvalidArgumentException('The property "code" is required');
+			throw new InvalidArgumentException(
+				message: 'The property "code" is required'
+			);
 		}
 
 		static::$kirby      = $props['kirby'] ?? null;
-		$this->code         = trim($props['code']);
+		$this->code         = basename(trim($props['code'])); // prevent path traversal
 		$this->default      = ($props['default'] ?? false) === true;
 		$this->direction    = ($props['direction'] ?? null) === 'rtl' ? 'rtl' : 'ltr';
 		$this->name         = trim($props['name'] ?? $this->code);
+		$this->single       = $props['single'] ?? false;
 		$this->slugs        = $props['slugs'] ?? [];
 		$this->smartypants  = $props['smartypants'] ?? [];
 		$this->translations = $props['translations'] ?? [];
@@ -97,6 +115,7 @@ class Language
 	 */
 	public function baseUrl(): string
 	{
+		/** @var string $kirbyUrl */
 		$kirbyUrl    = $this->kirby()->url();
 		$languageUrl = $this->url();
 
@@ -114,6 +133,8 @@ class Language
 	/**
 	 * Creates an instance with the same
 	 * initial properties.
+	 *
+	 * @param array<string, mixed> $props
 	 */
 	public function clone(array $props = []): static
 	{
@@ -142,22 +163,15 @@ class Language
 
 	/**
 	 * Creates a new language object
-	 * @internal
+	 *
+	 * @param array<string, mixed> $props
 	 */
+	#[BlockCollectionAccess]
 	public static function create(array $props): static
 	{
-		$kirby = App::instance();
-		$user  = $kirby->user();
-
-		if (
-			$user === null ||
-			$user->role()->permissions()->for('languages', 'create') === false
-		) {
-			throw new PermissionException(['key' => 'language.create.permission']);
-		}
-
-		$props['code'] = Str::slug($props['code'] ?? null);
+		$kirby         = App::instance();
 		$languages     = $kirby->languages();
+		$props['code'] = Str::slug($props['code'] ?? null);
 
 		// make the first language the default language
 		if ($languages->count() === 0) {
@@ -165,26 +179,28 @@ class Language
 		}
 
 		$language = new static($props);
+		$language->guards()->ensureExecutable('create');
 
-		// trigger before hook
-		$kirby->trigger(
+		$language = $kirby->apply(
 			'language.create:before',
 			[
 				'input'    => $props,
 				'language' => $language
-			]
+			],
+			'language'
 		);
 
-		// validate the new language
-		LanguageRules::create($language);
+		// re-validate the language after before hook was applied
+		$language->guards()->ensureExecutable('create');
 
 		$language->save();
 
+		// convert content storage to multilang
 		if ($languages->count() === 0) {
 			foreach ($kirby->models() as $model) {
-				$model->storage()->convertLanguage(
-					'default',
-					$language->code()
+				$model->storage()->moveLanguage(
+					Language::single(),
+					$language
 				);
 			}
 		}
@@ -192,13 +208,13 @@ class Language
 		// update the main languages collection in the app instance
 		$kirby->languages(false)->append($language->code(), $language);
 
-		// trigger after hook
-		$kirby->trigger(
+		$language = $kirby->apply(
 			'language.create:after',
 			[
 				'input'    => $props,
 				'language' => $language
-			]
+			],
+			'language'
 		);
 
 		return $language;
@@ -207,50 +223,45 @@ class Language
 	/**
 	 * Delete the current language and
 	 * all its translation files
-	 * @internal
 	 *
-	 * @throws \Kirby\Exception\Exception
+	 * @throws Exception
 	 */
+	#[BlockCollectionAccess]
 	public function delete(): bool
 	{
 		$kirby = App::instance();
-		$user  = $kirby->user();
 		$code  = $this->code();
 
-		if (
-			$user === null ||
-			$user->role()->permissions()->for('languages', 'delete') === false
-		) {
-			throw new PermissionException(['key' => 'language.delete.permission']);
+		$this->guards()->ensureExecutable('delete');
+
+		$language = $kirby->apply(
+			'language.delete:before',
+			['language' => $this]
+		);
+
+		// re-validate the language rules after before hook was applied
+		$language->guards()->ensureExecutable('delete');
+
+		if (F::remove($language->root()) !== true) {
+			throw new Exception(message: 'The language could not be deleted');
 		}
 
-		if ($this->isDeletable() === false) {
-			throw new Exception('The language cannot be deleted');
-		}
-
-		// trigger before hook
-		$kirby->trigger('language.delete:before', [
-			'language' => $this
-		]);
-
-		if (F::remove($this->root()) !== true) {
-			throw new Exception('The language could not be deleted');
-		}
+		// if needed, convert content storage to single lang
+		$last = $language->isLastLanguage();
 
 		foreach ($kirby->models() as $model) {
-			if ($this->isLast() === true) {
-				$model->storage()->convertLanguage($code, 'default');
+			if ($last === true) {
+				$model->storage()->moveLanguage($this, Language::single());
 			} else {
-				$model->storage()->deleteLanguage($code);
+				$model->storage()->deleteLanguage($this);
 			}
 		}
 
 		// get the original language collection and remove the current language
 		$kirby->languages(false)->remove($code);
 
-		// trigger after hook
 		$kirby->trigger('language.delete:after', [
-			'language' => $this
+			'language' => $language
 		]);
 
 		return true;
@@ -258,10 +269,40 @@ class Language
 
 	/**
 	 * Reading direction of this language
+	 *
+	 * @return 'ltr'|'rtl'
 	 */
 	public function direction(): string
 	{
 		return $this->direction;
+	}
+
+	/**
+	 * Converts a "user-facing" language code to a `Language` object
+	 *
+	 * @throws NotFoundException If the language does not exist
+	 * @unstable
+	 */
+	public static function ensure(self|string|null $code = null): static
+	{
+		if ($code instanceof self) {
+			return $code;
+		}
+
+		$kirby = App::instance();
+
+		// single language
+		if ($kirby->multilang() === false) {
+			return static::single();
+		}
+
+		// look up the actual language object if possible
+		if ($language = $kirby->language($code)) {
+			return $language;
+		}
+
+		// validate the language code
+		throw new NotFoundException(message: 'Invalid language: ' . $code);
 	}
 
 	/**
@@ -270,6 +311,41 @@ class Language
 	public function exists(): bool
 	{
 		return file_exists($this->root());
+	}
+
+	/**
+	 * Returns the guards object for this language
+	 */
+	public function guards(): LanguageGuards
+	{
+		return LanguageGuards::for($this);
+	}
+
+	/**
+	 * Check if the language url is custom domain
+	 */
+	public function hasCustomDomain(): bool
+	{
+		return Url::isAbsolute($this->url);
+	}
+
+	/**
+	 * The id is required for collections
+	 * to work properly. The code is used as id
+	 */
+	public function id(): string
+	{
+		return $this->code;
+	}
+
+	/**
+	 * Checks if the language is the same
+	 * as the given language or language code
+	 * @since 5.0.0
+	 */
+	public function is(self|string $language): bool
+	{
+		return $this->code() === static::ensure($language)->code();
 	}
 
 	/**
@@ -286,29 +362,24 @@ class Language
 	 */
 	public function isDeletable(): bool
 	{
-		// the default language can only be deleted if it's the last
-		if ($this->isDefault() === true && $this->isLast() === false) {
-			return false;
-		}
-
-		return true;
+		return $this->guards()->abilities()->may('delete');
 	}
 
 	/**
 	 * Checks if this is the last language
+	 * @since 6.0.0
 	 */
-	public function isLast(): bool
+	public function isLastLanguage(): bool
 	{
 		return App::instance()->languages()->count() === 1;
 	}
 
 	/**
-	 * The id is required for collections
-	 * to work properly. The code is used as id
+	 * Checks if this is the single language object
 	 */
-	public function id(): string
+	public function isSingle(): bool
 	{
-		return $this->code;
+		return $this->single;
 	}
 
 	/**
@@ -321,10 +392,13 @@ class Language
 
 	/**
 	 * Loads the language rules for provided locale code
+	 *
+	 * @return array<string, string>
 	 */
 	public static function loadRules(string $code): array
 	{
 		$kirby = App::instance();
+		$code  = basename($code); // prevent path traversal
 		$code  = Str::contains($code, '.') ? Str::before($code, '.') : $code;
 		$file  = $kirby->root('i18n:rules') . '/' . $code . '.json';
 
@@ -332,17 +406,14 @@ class Language
 			$file = $kirby->root('i18n:rules') . '/' . Str::before($code, '_') . '.json';
 		}
 
-		try {
-			return Data::read($file);
-		} catch (\Exception) {
-			return [];
-		}
+		return Data::read($file, fail: false);
 	}
 
 	/**
 	 * Returns the PHP locale setting array
 	 *
-	 * @param int $category If passed, returns the locale for the specified category (e.g. LC_ALL) as string
+	 * @param $category If passed, returns the locale for the specified category (e.g. LC_ALL) as string
+	 * @return ($category is null ? array<int|string, string> : string|null)
 	 */
 	public function locale(int|null $category = null): array|string|null
 	{
@@ -381,7 +452,7 @@ class Language
 	{
 		$path = $this->path();
 
-		if (empty($path) === true) {
+		if ($path === '') {
 			return '(:all)';
 		}
 
@@ -389,8 +460,17 @@ class Language
 	}
 
 	/**
+	 * Returns the permissions object for this language
+	 */
+	public function permissions(): LanguagePermissions
+	{
+		return new LanguagePermissions($this);
+	}
+
+	/**
 	 * Returns the absolute path to the language file
 	 */
+	#[BlockCollectionAccess]
 	public function root(): string
 	{
 		return App::instance()->root('languages') . '/' . $this->code() . '.php';
@@ -408,30 +488,29 @@ class Language
 
 	/**
 	 * Get slug rules for language
-	 * @internal
 	 */
 	public function rules(): array
 	{
-		$code = $this->locale(LC_CTYPE);
-		$data = static::loadRules($code);
-		return array_merge($data, $this->slugs());
+		$code = $this->locale(LC_CTYPE) ?? $this->code;
+
+		return [
+			...static::loadRules($code),
+			...$this->slugs()
+		];
 	}
 
 	/**
 	 * Saves the language settings in the languages folder
-	 * @internal
 	 *
 	 * @return $this
 	 */
+	#[BlockCollectionAccess]
 	public function save(): static
 	{
-		try {
-			$existingData = Data::read($this->root());
-		} catch (Throwable) {
-			$existingData = [];
-		}
+		$existingData = Data::read($this->root(), fail: false);
 
-		$props = [
+		$data = [
+			...$existingData,
 			'code'         => $this->code(),
 			'default'      => $this->isDefault(),
 			'direction'    => $this->direction(),
@@ -440,8 +519,6 @@ class Language
 			'translations' => $this->translations(),
 			'url'          => $this->url,
 		];
-
-		$data = array_merge($existingData, $props);
 
 		ksort($data);
 
@@ -453,13 +530,29 @@ class Language
 	/**
 	 * Private siblings collector
 	 */
-	protected function siblingsCollection(): Collection
+	protected function siblingsCollection(): Languages
 	{
 		return App::instance()->languages();
 	}
 
 	/**
+	 * Create a placeholder language object in a
+	 * single-language installation
+	 */
+	public static function single(): static
+	{
+		return new static([
+			'code'    => 'en',
+			'default' => true,
+			'locale'  => App::instance()->option('locale', 'en_US.utf-8'),
+			'single'  => true
+		]);
+	}
+
+	/**
 	 * Returns the custom slug rules for this language
+	 *
+	 * @return array<string, string>
 	 */
 	public function slugs(): array
 	{
@@ -475,19 +568,21 @@ class Language
 	}
 
 	/**
-	 * Returns the most important
-	 * properties as array
+	 * Returns the most important properties as array
+	 *
+	 * @return array{code: string, default: bool, direction: 'ltr'|'rtl', hasCustomDomain: bool, locale: array<int|string, string>, name: string, rules: array<string, string>, url: string}
 	 */
 	public function toArray(): array
 	{
 		return [
-			'code'      => $this->code(),
-			'default'   => $this->isDefault(),
-			'direction' => $this->direction(),
-			'locale'    => $this->locale(),
-			'name'      => $this->name(),
-			'rules'     => $this->rules(),
-			'url'       => $this->url()
+			'code'            => $this->code(),
+			'default'         => $this->isDefault(),
+			'direction'       => $this->direction(),
+			'hasCustomDomain' => $this->hasCustomDomain(),
+			'locale'          => $this->locale(),
+			'name'            => $this->name(),
+			'rules'           => $this->rules(),
+			'url'             => $this->url(),
 		];
 	}
 
@@ -500,30 +595,14 @@ class Language
 	}
 
 	/**
-	 * Returns the absolute Url for the language
-	 */
-	public function url(): string
-	{
-		$url   = $this->url;
-		$url ??= '/' . $this->code;
-		return Url::makeAbsolute($url, $this->kirby()->url());
-	}
-
-	/**
 	 * Update language properties and save them
-	 * @internal
+	 *
+	 * @param array<string, mixed>|null $props
 	 */
+	#[BlockCollectionAccess]
 	public function update(array|null $props = null): static
 	{
 		$kirby = App::instance();
-		$user  = $kirby->user();
-
-		if (
-			$user === null ||
-			$user->role()->permissions()->for('languages', 'update') === false
-		) {
-			throw new PermissionException(['key' => 'language.update.permission']);
-		}
 
 		// don't change the language code
 		unset($props['code']);
@@ -531,23 +610,26 @@ class Language
 		// make sure the slug is nice and clean
 		$props['slug'] = Str::slug($props['slug'] ?? null);
 
-		$updated = $this->clone($props);
+		$language = $kirby->apply(
+			'language.update:before',
+			[
+				'language' => $this,
+				'input'    => $props
+			]
+		);
+
+		// updated language object
+		$language = $language->clone($props);
 
 		if (isset($props['translations']) === true) {
-			$updated->translations = $props['translations'];
+			$language->translations = $props['translations'];
 		}
 
-		// validate the updated language
-		LanguageRules::update($updated);
-
-		// trigger before hook
-		$kirby->trigger('language.update:before', [
-			'language' => $this,
-			'input' => $props
-		]);
+		// validate the language rules after before hook was applied
+		$language->guards()->ensureExecutable('update', $this);
 
 		// if language just got promoted to be the new default language…
-		if ($this->isDefault() === false && $updated->isDefault() === true) {
+		if ($this->isDefault() === false && $language->isDefault() === true) {
 			// convert the current default to a non-default language
 			$previous = $kirby->defaultLanguage()?->clone(['default' => false])->save();
 			$kirby->languages(false)->set($previous->code(), $previous);
@@ -557,43 +639,49 @@ class Language
 			}
 		}
 
-		// if language was the default language and got demoted…
-		if (
-			$this->isDefault() === true &&
-			$updated->isDefault() === false &&
-			$kirby->defaultLanguage()->code() === $this->code()
-		) {
-			// ensure another language has already been set as default
-			throw new LogicException('Please select another language to be the primary language');
-		}
-
-		$language = $updated->save();
+		$language = $language->save();
 
 		// make sure the language is also updated in the languages collection
 		$kirby->languages(false)->set($language->code(), $language);
 
-		// trigger after hook
-		$kirby->trigger('language.update:after', [
-			'newLanguage' => $language,
-			'oldLanguage' => $this,
-			'input' => $props
-		]);
+		$language = $kirby->apply(
+			'language.update:after',
+			[
+				'newLanguage' => $language,
+				'oldLanguage' => $this,
+				'input'       => $props
+			]
+		);
 
 		return $language;
+	}
+
+	/**
+	 * Returns the absolute Url for the language
+	 */
+	public function url(): string
+	{
+		$url = $this->url ?? '/' . $this->code;
+		return Url::makeAbsolute($url, $this->kirby()->url());
 	}
 
 	/**
 	 * Returns a language variable object
 	 * for the key in the translations array
 	 */
-	public function variable(string $key, bool $decode = false): LanguageVariable
-	{
+	public function variable(
+		string $key,
+		bool $decode = false
+	): LanguageVariable {
 		// allows decoding if base64-url encoded url is sent
 		// for compatibility of different environments
 		if ($decode === true) {
 			$key = rawurldecode(base64_decode($key));
 		}
 
-		return new LanguageVariable($this, $key);
+		return new LanguageVariable(
+			language: $this,
+			key:      $key
+		);
 	}
 }

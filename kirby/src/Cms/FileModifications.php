@@ -5,13 +5,11 @@ namespace Kirby\Cms;
 use Kirby\Content\Field;
 use Kirby\Exception\InvalidArgumentException;
 use Kirby\Filesystem\Asset;
+use Kirby\Toolkit\BlockCollectionAccess;
 
 /**
  * Trait for image resizing, blurring etc.
  *
- * @package   Kirby Cms
- * @author    Bastian Allgeier <bastian@getkirby.com>
- * @link      https://getkirby.com
  * @copyright Bastian Allgeier
  * @license   https://getkirby.com/license
  */
@@ -20,6 +18,7 @@ trait FileModifications
 	/**
 	 * Blurs the image by the given amount of pixels
 	 */
+	#[BlockCollectionAccess]
 	public function blur(int|bool $pixels = true): FileVersion|File|Asset
 	{
 		return $this->thumb(['blur' => $pixels]);
@@ -28,6 +27,7 @@ trait FileModifications
 	/**
 	 * Converts the image to black and white
 	 */
+	#[BlockCollectionAccess]
 	public function bw(): FileVersion|File|Asset
 	{
 		return $this->thumb(['grayscale' => true]);
@@ -36,6 +36,7 @@ trait FileModifications
 	/**
 	 * Crops the image by the given width and height
 	 */
+	#[BlockCollectionAccess]
 	public function crop(
 		int $width,
 		int|null $height = null,
@@ -66,6 +67,7 @@ trait FileModifications
 	/**
 	 * Alias for File::bw()
 	 */
+	#[BlockCollectionAccess]
 	public function grayscale(): FileVersion|File|Asset
 	{
 		return $this->thumb(['grayscale' => true]);
@@ -74,6 +76,7 @@ trait FileModifications
 	/**
 	 * Alias for File::bw()
 	 */
+	#[BlockCollectionAccess]
 	public function greyscale(): FileVersion|File|Asset
 	{
 		return $this->thumb(['grayscale' => true]);
@@ -82,6 +85,7 @@ trait FileModifications
 	/**
 	 * Sets the JPEG compression quality
 	 */
+	#[BlockCollectionAccess]
 	public function quality(int $quality): FileVersion|File|Asset
 	{
 		return $this->thumb(['quality' => $quality]);
@@ -91,8 +95,9 @@ trait FileModifications
 	 * Resizes the file with the given width and height
 	 * while keeping the aspect ratio.
 	 *
-	 * @throws \Kirby\Exception\InvalidArgumentException
+	 * @throws InvalidArgumentException
 	 */
+	#[BlockCollectionAccess]
 	public function resize(
 		int|null $width = null,
 		int|null $height = null,
@@ -108,6 +113,7 @@ trait FileModifications
 	/**
 	 * Sharpens the image
 	 */
+	#[BlockCollectionAccess]
 	public function sharpen(int $amount = 50): FileVersion|File|Asset
 	{
 		return $this->thumb(['sharpen' => $amount]);
@@ -119,6 +125,7 @@ trait FileModifications
 	 * also be set up in the config with the thumbs.srcsets option.
 	 * @since 3.1.0
 	 */
+	#[BlockCollectionAccess]
 	public function srcset(array|string|null $sizes = null): string|null
 	{
 		if (empty($sizes) === true) {
@@ -129,7 +136,7 @@ trait FileModifications
 			$sizes = $this->kirby()->option('thumbs.srcsets.' . $sizes, []);
 		}
 
-		if (is_array($sizes) === false || empty($sizes) === true) {
+		if (is_array($sizes) === false || $sizes === []) {
 			return null;
 		}
 
@@ -166,8 +173,9 @@ trait FileModifications
 	 * could potentially also be a CDN or any other
 	 * place.
 	 *
-	 * @throws \Kirby\Exception\InvalidArgumentException
+	 * @throws InvalidArgumentException
 	 */
+	#[BlockCollectionAccess]
 	public function thumb(
 		array|string|null $options = null
 	): FileVersion|File|Asset {
@@ -184,11 +192,10 @@ trait FileModifications
 
 		// fallback to content file options
 		if (($options['crop'] ?? false) === true) {
-			if ($this instanceof ModelWithContent === true) {
-				$options['crop'] = $this->focus()->value() ?? 'center';
-			} else {
-				$options['crop'] = 'center';
-			}
+			$options['crop'] = match (true) {
+				$this instanceof File => $this->focus()->value() ?? 'center',
+				default               => 'center'
+			};
 		}
 
 		// fallback to global config options
@@ -206,7 +213,9 @@ trait FileModifications
 			$result instanceof File === false &&
 			$result instanceof Asset === false
 		) {
-			throw new InvalidArgumentException('The file::version component must return a File, FileVersion or Asset object');
+			throw new InvalidArgumentException(
+				message: 'The file::version component must return a File, FileVersion or Asset object'
+			);
 		}
 
 		return $result;

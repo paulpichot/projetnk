@@ -8,13 +8,10 @@ use Kirby\Toolkit\Str;
 
 /**
  * The `Helpers` class hosts a few handy helper methods
- * @since 3.7.0
  *
- * @package   Kirby Cms
- * @author    Nico Hoffmann <nico@getkirby.com>
- * @link      https://getkirby.com
  * @copyright Bastian Allgeier
  * @license   https://getkirby.com/license
+ * @since     3.7.0
  */
 class Helpers
 {
@@ -27,29 +24,26 @@ class Helpers
 	 * ```php
 	 * Helpers::$deprecations['<deprecation-key>'] = false;
 	 * ```
+	 *
+	 * @var array<string, bool>
 	 */
-	public static $deprecations = [
-		// The internal `$model->contentFile*()` methods have been deprecated
-		'model-content-file' => true,
+	public static array $deprecations = [
+		// Setting undefined permission categories or actions is deprecated
+		// and will be ignored in a future version. Custom permissions should
+		// be registered via the `permissions` extension instead.
+		'permissions-undefined' => true,
 
 		// Passing an `info` array inside the `extends` array
 		// has been deprecated. Pass the individual entries (e.g. root, version)
 		// directly as named arguments.
-		// TODO: switch to true in v6
-		'plugin-extends-root' => false,
-
-		// Passing a single space as value to `Xml::attr()` has been
-		// deprecated. In a future version, passing a single space won't
-		// render an empty value anymore but a single space.
-		// To render an empty value, please pass an empty string.
-		'xml-attr-single-space' => true,
+		'plugin-extends-root' => true
 	];
 
 	/**
 	 * Triggers a deprecation warning if debug mode is active
-	 * and warning has not been surpressed via `Helpers::$deprecations`
+	 * and warning has not been suppressed via `Helpers::$deprecations`
 	 *
-	 * @param string|null $key If given, the key will be checked against the static array
+	 * @param $key If given, the key will be checked against the static array
 	 * @return bool Whether the warning was triggered
 	 */
 	public static function deprecated(
@@ -101,11 +95,11 @@ class Helpers
 	 * for all PHP errors and warnings
 	 * @since 3.7.4
 	 *
-	 * @param \Closure $action Any action that may cause an error or warning
-	 * @param \Closure $condition Closure that returns bool to determine if to
-	 *                            suppress an error, receives arguments for
-	 *                            `set_error_handler()`
-	 * @param mixed $fallback Value to return when error is suppressed
+	 * @param $action Any action that may cause an error or warning
+	 * @param $condition Closure that returns bool to determine if to
+	 *                  suppress an error, receives arguments for
+	 *                  `set_error_handler()`
+	 * @param $fallback Value to return when error is suppressed
 	 * @return mixed Return value of the `$action` closure,
 	 *               possibly overridden by `$fallback`
 	 */
@@ -115,6 +109,18 @@ class Helpers
 		$fallback = null
 	) {
 		$override = null;
+
+		// check if the LC_MESSAGES constant is defined
+		// some environments do not support LC_MESSAGES especially on Windows
+		// LC_MESSAGES constant is available if PHP was compiled with libintl
+		if (defined('LC_MESSAGES') === true) {
+			// backup current locale
+			$locale = setlocale(LC_MESSAGES, 0);
+
+			// set locale to C so that errors and warning messages are
+			// printed in English for robust comparisons in the handler
+			setlocale(LC_MESSAGES, 'C');
+		}
 
 		/**
 		 * @psalm-suppress UndefinedVariable
@@ -151,6 +157,12 @@ class Helpers
 			// action or the standard error handler threw an
 			// exception; this avoids modifying global state
 			restore_error_handler();
+
+			// check if the LC_MESSAGES constant is defined
+			if (defined('LC_MESSAGES') === true) {
+				// reset to original locale
+				setlocale(LC_MESSAGES, $locale);
+			}
 		}
 
 		return $override ?? $result;
@@ -159,9 +171,8 @@ class Helpers
 	/**
 	 * Checks if a helper was overridden by the user
 	 * by setting the `KIRBY_HELPER_*` constant
-	 * @internal
 	 *
-	 * @param string $name Name of the helper
+	 * @param $name Name of the helper
 	 */
 	public static function hasOverride(string $name): bool
 	{
@@ -173,22 +184,24 @@ class Helpers
 	 * Determines the size/length of numbers,
 	 * strings, arrays and countable objects
 	 *
-	 * @throws \Kirby\Exception\InvalidArgumentException
+	 * @throws InvalidArgumentException
 	 */
 	public static function size(mixed $value): int
 	{
-		if (is_numeric($value)) {
+		if (is_numeric($value) === true) {
 			return (int)$value;
 		}
 
-		if (is_string($value)) {
+		if (is_string($value) === true) {
 			return Str::length(trim($value));
 		}
 
-		if (is_countable($value)) {
+		if (is_countable($value) === true) {
 			return count($value);
 		}
 
-		throw new InvalidArgumentException('Could not determine the size of the given value');
+		throw new InvalidArgumentException(
+			message: 'Could not determine the size of the given value'
+		);
 	}
 }

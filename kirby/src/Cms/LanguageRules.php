@@ -2,89 +2,47 @@
 
 namespace Kirby\Cms;
 
-use Kirby\Exception\DuplicateException;
-use Kirby\Exception\InvalidArgumentException;
-use Kirby\Toolkit\Str;
-
 /**
  * Validators for all language actions
  *
- * @package   Kirby Cms
- * @author    Bastian Allgeier <bastian@getkirby.com>
- * @link      https://getkirby.com
  * @copyright Bastian Allgeier
  * @license   https://getkirby.com/license
+ *
+ * @deprecated 6.0.0 Use `$language->guards()` instead
  */
 class LanguageRules
 {
-	/**
-	 * Validates if the language can be created
-	 *
-	 * @throws \Kirby\Exception\DuplicateException If the language already exists
-	 */
-	public static function create(Language $language): bool
+	public static function create(Language $language): void
 	{
-		static::validLanguageCode($language);
-		static::validLanguageName($language);
-
-		if ($language->exists() === true) {
-			throw new DuplicateException([
-				'key'  => 'language.duplicate',
-				'data' => [
-					'code' => $language->code()
-				]
-			]);
-		}
-
-		return true;
+		$language->guards()->ensureExecutable('create');
 	}
 
-	/**
-	 * Validates if the language can be updated
-	 */
-	public static function update(Language $language): void
+	public static function delete(Language $language): void
 	{
-		static::validLanguageCode($language);
-		static::validLanguageName($language);
+		$language->guards()->ensureExecutable('delete');
 	}
 
-	/**
-	 * Validates if the language code is formatted correctly
-	 *
-	 * @throws \Kirby\Exception\InvalidArgumentException If the language code is not valid
-	 */
-	public static function validLanguageCode(Language $language): bool
-	{
-		if (Str::length($language->code()) < 2) {
-			throw new InvalidArgumentException([
-				'key'  => 'language.code',
-				'data' => [
-					'code' => $language->code(),
-					'name' => $language->name()
-				]
-			]);
-		}
-
-		return true;
+	public static function update(
+		Language $newLanguage,
+		Language|null $oldLanguage = null
+	): void {
+		$newLanguage->guards()->ensureExecutable('update', $oldLanguage);
 	}
 
-	/**
-	 * Validates if the language name is formatted correctly
-	 *
-	 * @throws \Kirby\Exception\InvalidArgumentException If the language name is invalid
-	 */
-	public static function validLanguageName(Language $language): bool
+	public static function validLanguageCode(Language $language): void
 	{
-		if (Str::length($language->name()) < 1) {
-			throw new InvalidArgumentException([
-				'key'  => 'language.name',
-				'data' => [
-					'code' => $language->code(),
-					'name' => $language->name()
-				]
-			]);
-		}
+		$language->guards()->validators()->validateCode($language->code());
+	}
 
-		return true;
+	public static function validLanguageName(Language $language): void
+	{
+		$language->guards()->validators()->validateName($language->name());
+	}
+
+	public static function validLanguageVariables(
+		Language $newLanguage,
+		Language|null $oldLanguage = null
+	): void {
+		$newLanguage->guards()->validators()->validateVariables($oldLanguage);
 	}
 }

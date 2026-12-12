@@ -2,30 +2,34 @@
 
 namespace Kirby\Cms;
 
+use Closure;
 use Kirby\Exception\DuplicateException;
 use Kirby\Filesystem\F;
+use Kirby\Toolkit\Str;
 
 /**
  * A collection of all defined site languages
  *
- * @package   Kirby Cms
- * @author    Bastian Allgeier <bastian@getkirby.com>
- * @link      https://getkirby.com
  * @copyright Bastian Allgeier
  * @license   https://getkirby.com/license
+ *
+ * @extends Collection<Language>
  */
 class Languages extends Collection
 {
 	/**
 	 * All registered languages methods
+	 *
+	 * @var array<string, Closure>
 	 */
 	public static array $methods = [];
 
 	/**
 	 * Creates a new collection with the given language objects
 	 *
+	 * @param array<Language> $objects
 	 * @param null $parent
-	 * @throws \Kirby\Exception\DuplicateException
+	 * @throws DuplicateException If more than one language is the default
 	 */
 	public function __construct(
 		array $objects = [],
@@ -37,7 +41,9 @@ class Languages extends Collection
 		);
 
 		if (count($defaults) > 1) {
-			throw new DuplicateException('You cannot have multiple default languages. Please check your language config files.');
+			throw new DuplicateException(
+				message: 'You cannot have multiple default languages. Please check your language config files.'
+			);
 		}
 
 		parent::__construct($objects, null);
@@ -45,15 +51,18 @@ class Languages extends Collection
 
 	/**
 	 * Returns all language codes as array
+	 *
+	 * @return list<string>
 	 */
 	public function codes(): array
 	{
-		return App::instance()->multilang() ? $this->keys() : ['default'];
+		return App::instance()->multilang() === true ? $this->keys() : ['default'];
 	}
 
 	/**
 	 * Creates a new language with the given props
-	 * @internal
+	 *
+	 * @param array<string, mixed> $props
 	 */
 	public function create(array $props): Language
 	{
@@ -69,8 +78,50 @@ class Languages extends Collection
 	}
 
 	/**
-	 * Convert all defined languages to a collection
-	 * @internal
+	 * Provides a collection of installed languages, even
+	 * if in single-language mode. In single-language mode
+	 * `Language::single()` is used to create the default language
+	 *
+	 * @unstable
+	 */
+	public static function ensure(): static
+	{
+		$kirby = App::instance();
+
+		if ($kirby->multilang() === true) {
+			return $kirby->languages();
+		}
+
+		return new static([Language::single()]);
+	}
+
+	/**
+	 * Returns the language whose URL path prefix
+	 * matches the given path
+	 */
+	public function findByPath(string|null $path): Language|null
+	{
+		foreach ($this->data as $language) {
+			$prefix = $language->path();
+
+			if ($prefix === '') {
+				continue;
+			}
+
+			if (
+				$path === $prefix ||
+				Str::startsWith($path ?? '', $prefix . '/') === true
+			) {
+				return $language;
+			}
+		}
+
+		return null;
+	}
+
+	/**
+	 * Load all languages from the languages directory
+	 * and convert them to a collection
 	 */
 	public static function load(): static
 	{

@@ -24,9 +24,9 @@
         <?php $mobile = $page->hero_image_mobile()->toFile() ?>
         <picture class="block lg:-mt-[8.39%] <?= $mobile ? 'max-md:mt-0 md:mt-10' : 'mt-10' ?>">
             <?php if ($mobile): ?>
-                <source media="(max-width: 767px)" srcset="<?= $mobile->resize(750)->url() ?>">
+                <source media="(max-width: 767px)" srcset="<?= $mobile->resize(750)->url() ?>" width="<?= $mobile->width() ?>" height="<?= $mobile->height() ?>">
             <?php endif ?>
-            <img class="block h-auto w-full mask-[linear-gradient(to_bottom,transparent,#000_6%)] motion-safe:in-[.js]:invisible <?= $mobile ? '' : 'max-md:aspect-[3/2] max-md:object-cover' ?>" src="<?= $image->resize(1440)->url() ?>" srcset="<?= $image->srcset('full') ?>" sizes="100vw" alt="<?= $image->alt()->esc('attr') ?>">
+            <img class="block h-auto w-full mask-[linear-gradient(to_bottom,transparent,#000_6%)] motion-safe:in-[.js]:invisible <?= $mobile ? '' : 'max-md:aspect-[3/2] max-md:object-cover' ?>" src="<?= $image->resize(1440)->url() ?>" srcset="<?= $image->srcset('full') ?>" sizes="100vw" width="<?= $image->width() ?>" height="<?= $image->height() ?>" alt="<?= $image->alt()->esc('attr') ?>" fetchpriority="high">
         </picture>
     <?php endif ?>
 </section>

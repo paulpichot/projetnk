@@ -3,19 +3,15 @@
 namespace Kirby\Toolkit;
 
 use Exception;
-use Kirby\Filesystem\F;
-use Throwable;
+use Stringable;
 
 /**
  * Simple PHP view engine
  *
- * @package   Kirby Toolkit
- * @author    Bastian Allgeier <bastian@getkirby.com>
- * @link      https://getkirby.com
  * @copyright Bastian Allgeier
  * @license   https://opensource.org/licenses/MIT
  */
-class View
+class View implements Stringable
 {
 	/**
 	 * Creates a new view object
@@ -25,6 +21,17 @@ class View
 		protected string $file,
 		protected array $data = []
 	) {
+	}
+
+	/**
+	 * Magic string converter to enable
+	 * converting view objects to string
+	 *
+	 * @see self::render()
+	 */
+	public function __toString(): string
+	{
+		return $this->render();
 	}
 
 	/**
@@ -68,39 +75,13 @@ class View
 			throw new Exception($this->missingViewMessage());
 		}
 
-		ob_start();
-
-		try {
-			F::load($this->file(), null, $this->data());
-		} catch (Throwable $e) {
-			$exception = $e;
-		}
-
-		$content = ob_get_contents();
-		ob_end_clean();
-
-		if (($exception ?? null) !== null) {
-			throw $exception;
-		}
-
-		return $content;
+		return Tpl::load($this->file(), $this->data());
 	}
 
 	/**
-	 * @see ::render()
+	 * @see self::render()
 	 */
 	public function toString(): string
-	{
-		return $this->render();
-	}
-
-	/**
-	 * Magic string converter to enable
-	 * converting view objects to string
-	 *
-	 * @see ::render()
-	 */
-	public function __toString(): string
 	{
 		return $this->render();
 	}

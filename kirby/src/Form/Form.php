@@ -2,15 +2,10 @@
 
 namespace Kirby\Form;
 
-use Closure;
-use Kirby\Cms\App;
-use Kirby\Cms\File;
+use Kirby\Cms\Language;
 use Kirby\Cms\ModelWithContent;
-use Kirby\Data\Data;
+use Kirby\Exception\FormValidationException;
 use Kirby\Exception\NotFoundException;
-use Kirby\Toolkit\A;
-use Kirby\Toolkit\Str;
-use Throwable;
 
 /**
  * The main form class, that is being
@@ -18,255 +13,106 @@ use Throwable;
  * and handles global form validation
  * and submission
  *
- * @package   Kirby Form
- * @author    Bastian Allgeier <bastian@getkirby.com>
- * @link      https://getkirby.com
  * @copyright Bastian Allgeier
  * @license   https://opensource.org/licenses/MIT
  */
 class Form
 {
 	/**
-	 * An array of all found errors
-	 */
-	protected array|null $errors = null;
-
-	/**
 	 * Fields in the form
 	 */
-	protected Fields|null $fields;
+	protected Fields $fields;
 
-	/**
-	 * All values of form
-	 */
-	protected array $values = [];
-
-	/**
-	 * Form constructor
-	 */
-	public function __construct(array $props)
-	{
-		$fields = $props['fields'] ?? [];
-		$values = $props['values'] ?? [];
-		$input  = $props['input']  ?? [];
-		$strict = $props['strict'] ?? false;
-		$inject = $props;
-
-		// prepare field properties for multilang setups
-		$fields = static::prepareFieldsForLanguage(
-			$fields,
-			$props['language'] ?? null
+	public function __construct(
+		array $fields = [],
+		ModelWithContent|null $model = null,
+		Language|string|null $language = null
+	) {
+		$this->fields = new Fields(
+			fields: $fields,
+			model: $model,
+			language: $language
 		);
-
-		// lowercase all value names
-		$values = array_change_key_case($values);
-		$input  = array_change_key_case($input);
-
-		unset($inject['fields'], $inject['values'], $inject['input']);
-
-		$this->fields = new Fields();
-		$this->values = [];
-
-		foreach ($fields as $name => $props) {
-			// inject stuff from the form constructor (model, etc.)
-			$props = array_merge($inject, $props);
-
-			// inject the name
-			$props['name'] = $name = strtolower($name);
-
-			// check if the field is disabled and
-			// overwrite the field value if not set
-			$props['value'] = match ($props['disabled'] ?? false) {
-				true    => $values[$name] ?? null,
-				default => $input[$name] ?? $values[$name] ?? null
-			};
-
-			try {
-				$field = Field::factory($props['type'], $props, $this->fields);
-			} catch (Throwable $e) {
-				$field = static::exceptionField($e, $props);
-			}
-
-			if ($field->save() !== false) {
-				$this->values[$name] = $field->value();
-			}
-
-			$this->fields->append($name, $field);
-		}
-
-		if ($strict !== true) {
-			// use all given values, no matter
-			// if there's a field or not.
-			$input = array_merge($values, $input);
-
-			foreach ($input as $key => $value) {
-				$this->values[$key] ??= $value;
-			}
-		}
 	}
 
 	/**
-	 * Returns the data required to write to the content file
-	 * Doesn't include default and null values
-	 */
-	public function content(): array
-	{
-		return $this->data(false, false);
-	}
-
-	/**
-	 * Returns data for all fields in the form
+	 * Returns an array with the default value of each field
+	 * that stores a value
 	 *
-	 * @param false $defaults
+	 * @since 5.0.0
+	 *
+	 * @return array<string, mixed>
 	 */
-	public function data($defaults = false, bool $includeNulls = true): array
+	public function defaults(): array
 	{
-		$data = $this->values;
-
-		foreach ($this->fields as $field) {
-			if ($field->save() === false || $field->unset() === true) {
-				if ($includeNulls === true) {
-					$data[$field->name()] = null;
-				} else {
-					unset($data[$field->name()]);
-				}
-			} else {
-				$data[$field->name()] = $field->data($defaults);
-			}
-		}
-
-		return $data;
+		return $this->fields->defaults();
 	}
 
 	/**
 	 * An array of all found errors
+	 *
+	 * @return array<string, array{label: string, message: array<string, mixed>}>
 	 */
 	public function errors(): array
 	{
-		if ($this->errors !== null) {
-			return $this->errors;
-		}
-
-		$this->errors = [];
-
-		foreach ($this->fields as $field) {
-			if (empty($field->errors()) === false) {
-				$this->errors[$field->name()] = [
-					'label'   => $field->label(),
-					'message' => $field->errors()
-				];
-			}
-		}
-
-		return $this->errors;
-	}
-
-	/**
-	 * Shows the error with the field
-	 */
-	public static function exceptionField(
-		Throwable $exception,
-		array $props = []
-	): Field {
-		$message = $exception->getMessage();
-
-		if (App::instance()->option('debug') === true) {
-			$message .= ' in file: ' . $exception->getFile();
-			$message .= ' line: ' . $exception->getLine();
-		}
-
-		$props = array_merge($props, [
-			'label' => 'Error in "' . $props['name'] . '" field.',
-			'theme' => 'negative',
-			'text'  => strip_tags($message),
-		]);
-
-		return Field::factory('info', $props);
+		return $this->fields->errors();
 	}
 
 	/**
 	 * Get the field object by name
 	 * and handle nested fields correctly
 	 *
-	 * @throws \Kirby\Exception\NotFoundException
+	 * @throws NotFoundException
 	 */
-	public function field(string $name): Field|FieldClass
+	public function field(string $name): Field
 	{
-		$form       = $this;
-		$fieldNames = Str::split($name, '+');
-		$index      = 0;
-		$count      = count($fieldNames);
-		$field      = null;
-
-		foreach ($fieldNames as $fieldName) {
-			$index++;
-
-			if ($field = $form->fields()->get($fieldName)) {
-				if ($count !== $index) {
-					$form = $field->form();
-				}
-
-				continue;
-			}
-
-			throw new NotFoundException('The field "' . $fieldName . '" could not be found');
-		}
-
-		// it can get this error only if $name is an empty string as $name = ''
-		if ($field === null) {
-			throw new NotFoundException('No field could be loaded');
-		}
-
-		return $field;
+		return $this->fields->field($name);
 	}
 
 	/**
 	 * Returns form fields
 	 */
-	public function fields(): Fields|null
+	public function fields(): Fields
 	{
 		return $this->fields;
 	}
 
+	/**
+	 * Sets the value for each field with a matching key in the input array
+	 *
+	 * @since 5.0.0
+	 */
+	public function fill(
+		array $input = [],
+		bool $passthrough = true,
+		bool $defaults = false
+	): static {
+		$this->fields->fill(
+			input:       $input,
+			passthrough: $passthrough,
+			defaults:    $defaults
+		);
+		return $this;
+	}
+
+	/**
+	 * Creates a new Form instance for the given model with the fields
+	 * from the blueprint and the values from the content
+	 */
 	public static function for(
 		ModelWithContent $model,
-		array $props = []
+		Language|string|null $language = null,
 	): static {
-		// get the original model data
-		$original = $model->content($props['language'] ?? null)->toArray();
-		$values   = $props['values'] ?? [];
+		$form = new static(
+			fields: $model->blueprint()->fields(),
+			model: $model,
+			language: $language
+		);
 
-		// convert closures to values
-		foreach ($values as $key => $value) {
-			if ($value instanceof Closure) {
-				$values[$key] = $value($original[$key] ?? null);
-			}
-		}
+		// fill the form with the latest content of the model
+		$form->fill(input: $model->content($form->language())->toArray());
 
-		// set a few defaults
-		$props['values']   = array_merge($original, $values);
-		$props['fields'] ??= [];
-		$props['model']    = $model;
-
-		// search for the blueprint
-		if (
-			method_exists($model, 'blueprint') === true &&
-			$blueprint = $model->blueprint()
-		) {
-			$props['fields'] = $blueprint->fields();
-		}
-
-		$ignoreDisabled = $props['ignoreDisabled'] ?? false;
-
-		// REFACTOR: this could be more elegant
-		if ($ignoreDisabled === true) {
-			$props['fields'] = array_map(function ($field) {
-				$field['disabled'] = false;
-				return $field;
-			}, $props['fields']);
-		}
-
-		return new static($props);
+		return $form;
 	}
 
 	/**
@@ -282,74 +128,136 @@ class Form
 	 */
 	public function isValid(): bool
 	{
-		return empty($this->errors()) === true;
+		return $this->fields->errors() === [];
 	}
 
 	/**
-	 * Disables fields in secondary languages when
-	 * they are configured to be untranslatable
-	 */
-	protected static function prepareFieldsForLanguage(
-		array $fields,
-		string|null $language = null
-	): array {
-		$kirby = App::instance(null, true);
-
-		// only modify the fields if we have a valid Kirby multilang instance
-		if ($kirby?->multilang() !== true) {
-			return $fields;
-		}
-
-		$language ??= $kirby->language()->code();
-
-		if ($language !== $kirby->defaultLanguage()->code()) {
-			foreach ($fields as $fieldName => $fieldProps) {
-				// switch untranslatable fields to readonly
-				if (($fieldProps['translate'] ?? true) === false) {
-					$fields[$fieldName]['unset']    = true;
-					$fields[$fieldName]['disabled'] = true;
-				}
-			}
-		}
-
-		return $fields;
-	}
-
-	/**
-	 * Converts the data of fields to strings
+	 * Returns the language of the form
 	 *
-	 * @param false $defaults
+	 * @since 5.0.0
 	 */
-	public function strings($defaults = false): array
+	public function language(): Language
 	{
-		return A::map(
-			$this->data($defaults),
-			fn ($value) => match (true) {
-				is_array($value) => Data::encode($value, 'yaml'),
-				default		     => $value
-			}
+		return $this->fields->language();
+	}
+
+	/**
+	 * Adds values to the passthrough array
+	 * which will be added to the form data
+	 * if the field does not exist
+	 *
+	 * @since 5.0.0
+	 *
+	 * @return ($values is null ? array<string, mixed> : static)
+	 */
+	public function passthrough(
+		array|null $values = null
+	): static|array {
+		if ($values === null) {
+			return $this->fields->passthrough();
+		}
+
+		$this->fields->passthrough(
+			values: $values
 		);
+
+		return $this;
+	}
+
+	/**
+	 * Resets the value of each field
+	 *
+	 * @since 5.0.0
+	 */
+	public function reset(): static
+	{
+		$this->fields->reset();
+		return $this;
+	}
+
+	/**
+	 * Sets the value for each field with a matching key in the input array
+	 * but only if the field can be submitted (e.g. is translatable)
+	 *
+	 * @since 5.0.0
+	 * @param $passthrough If true, values for undefined fields will be submitted
+	 * @param $force If true, values for fields that cannot be submitted (e.g. untranslatable fields) will be submitted
+	 */
+	public function submit(
+		array $input,
+		bool $passthrough = true,
+		bool $force = false
+	): static {
+		$this->fields->submit(
+			input: $input,
+			passthrough: $passthrough,
+			force: $force
+		);
+		return $this;
 	}
 
 	/**
 	 * Converts the form to a plain array
+	 *
+	 * @return array<string, mixed>
 	 */
 	public function toArray(): array
 	{
-		$array = [
-			'errors'  => $this->errors(),
-			'fields'  => $this->fields->toArray(fn ($item) => $item->toArray()),
-			'invalid' => $this->isInvalid()
-		];
+		$errors = $this->fields->errors();
 
-		return $array;
+		return [
+			'errors'  => $errors,
+			'fields'  => $this->fields->toArray(),
+			'invalid' => $errors !== []
+		];
 	}
 
 	/**
-	 * Returns form values
+	 * Returns an array with the form value of each field
+	 * (e.g. used as data for Panel Vue components)
+	 *
+	 * @since 5.0.0
+	 *
+	 * @return array<string, mixed>
 	 */
-	public function values(): array
+	public function toFormValues(): array
 	{
-		return $this->values;
+		return $this->fields->toFormValues();
+	}
+
+	/**
+	 * Returns an array with the props of each field
+	 * for the frontend
+	 *
+	 * @since 5.0.0
+	 *
+	 * @return array<string, array<string, mixed>>
+	 */
+	public function toProps(): array
+	{
+		return $this->fields->toProps();
+	}
+
+	/**
+	 * Returns an array with the stored value of each field
+	 * (e.g. used for saving to content storage)
+	 *
+	 * @since 5.0.0
+	 *
+	 * @return array<string, mixed>
+	 */
+	public function toStoredValues(): array
+	{
+		return $this->fields->toStoredValues();
+	}
+
+	/**
+	 * Validates the form and throws an exception if there are any errors
+	 *
+	 * @throws FormValidationException
+	 */
+	public function validate(): void
+	{
+		$this->fields->validate();
 	}
 }

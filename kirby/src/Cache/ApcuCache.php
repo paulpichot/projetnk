@@ -7,17 +7,13 @@ use APCUIterator;
 /**
  * APCu Cache Driver
  *
- * @package   Kirby Cache
- * @author    Bastian Allgeier <bastian@getkirby.com>
- * @link      https://getkirby.com
  * @copyright Bastian Allgeier
  * @license   https://opensource.org/licenses/MIT
  */
 class ApcuCache extends Cache
 {
 	/**
-	 * Returns whether the cache is ready to
-	 * store values
+	 * Returns whether the cache is ready to store values
 	 */
 	public function enabled(): bool
 	{
@@ -68,16 +64,16 @@ class ApcuCache extends Cache
 	 * Writes an item to the cache for a given number of minutes and
 	 * returns whether the operation was successful
 	 *
-	 * <code>
-	 *   // put an item in the cache for 15 minutes
-	 *   $cache->set('value', 'my value', 15);
-	 * </code>
+	 * ```php
+	 * // put an item in the cache for 15 minutes
+	 * $cache->set('value', 'my value', 15);
+	 * ```
 	 */
 	public function set(string $key, $value, int $minutes = 0): bool
 	{
 		$key     = $this->key($key);
-		$value   = (new Value($value, $minutes))->toJson();
+		$value   = new Value($value, $minutes);
 		$expires = $this->expiration($minutes);
-		return apcu_store($key, $value, $expires);
+		return apcu_store($key, $value->toJson(), $expires);
 	}
 }

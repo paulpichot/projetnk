@@ -2,23 +2,26 @@
 
 namespace Kirby\Cms;
 
+use Closure;
+use Kirby\Exception\Exception;
 use Kirby\Exception\InvalidArgumentException;
+use Kirby\Exception\NotFoundException;
 use Kirby\Filesystem\F;
 use Kirby\Uuid\HasUuids;
+use Throwable;
 
 /**
  * The `$files` object extends the general
  * `Collection` class and refers to a
  * collection of files, i.e. images, documents
  * etc. Files can be filtered, searched,
- * converted, modified or evaluated with the
- * following methods:
+ * converted, modified or evaluated.
  *
- * @package   Kirby Cms
- * @author    Bastian Allgeier <bastian@getkirby.com>
- * @link      https://getkirby.com
  * @copyright Bastian Allgeier
  * @license   https://getkirby.com/license
+ *
+ * @template TValue of File
+ * @extends Collection<TValue>
  */
 class Files extends Collection
 {
@@ -26,39 +29,48 @@ class Files extends Collection
 
 	/**
 	 * All registered files methods
+	 *
+	 * @var array<string, Closure>
 	 */
 	public static array $methods = [];
+
+	/**
+	 * @var Page|Site|User|null
+	 */
+	protected object|null $parent = null;
 
 	/**
 	 * Adds a single file or
 	 * an entire second collection to the
 	 * current collection
 	 *
-	 * @param \Kirby\Cms\Files|\Kirby\Cms\File|string $object
+	 * @param Files<TValue>|TValue|string|null $object
 	 * @return $this
-	 * @throws \Kirby\Exception\InvalidArgumentException When no `File` or `Files` object or an ID of an existing file is passed
+	 * @throws InvalidArgumentException When no `File` or `Files` object or an ID of an existing file is passed
 	 */
 	public function add($object): static
 	{
 		// add a files collection
 		if ($object instanceof self) {
-			$this->data = array_merge($this->data, $object->data);
+			$this->data = [...$this->data, ...$object->data];
 
-			// add a file by id
+		// add a file by id
 		} elseif (
 			is_string($object) === true &&
 			$file = App::instance()->file($object)
 		) {
 			$this->__set($file->id(), $file);
 
-			// add a file object
+		// add a file object
 		} elseif ($object instanceof File) {
 			$this->__set($object->id(), $object);
 
-			// give a useful error message on invalid input;
-			// silently ignore "empty" values for compatibility with existing setups
+		// give a useful error message on invalid input;
+		// silently ignore "empty" values for compatibility with existing setups
 		} elseif (in_array($object, [null, false, true], true) !== true) {
-			throw new InvalidArgumentException('You must pass a Files or File object or an ID of an existing file to the Files collection');
+			throw new InvalidArgumentException(
+				message: 'You must pass a Files or File object or an ID of an existing file to the Files collection'
+			);
 		}
 
 		return $this;
@@ -68,14 +80,14 @@ class Files extends Collection
 	 * Sort all given files by the
 	 * order in the array
 	 *
-	 * @param array $files List of file ids
-	 * @param int $offset Sorting offset
+	 * @param list<string> $files List of file ids
+	 * @param $offset Sorting offset
 	 * @return $this
 	 */
 	public function changeSort(array $files, int $offset = 0): static
 	{
-		foreach ($files as $filename) {
-			if ($file = $this->get($filename)) {
+		foreach ($files as $id) {
+			if ($file = $this->get($id)) {
 				$offset++;
 				$file->changeSort($offset);
 			}
@@ -85,10 +97,54 @@ class Files extends Collection
 	}
 
 	/**
-	 * Creates a files collection from an array of props
+	 * Deletes the files with the given IDs
+	 * if they exist in the collection
+	 *
+	 * @throws Exception If not all files could be deleted
 	 */
-	public static function factory(array $files, Page|Site|User $parent): static
+	public function delete(array $ids): void
 	{
+		$exceptions = [];
+
+		// delete all files and collect errors
+		foreach ($ids as $id) {
+			try {
+				// resolve the id or UUID and make sure
+				// the file is part of this collection
+				$model = $this->get($id) ?? $this->find($id);
+
+				if (
+					$model instanceof File === false ||
+					$this->has($model) === false
+				) {
+					throw new NotFoundException(
+						key: 'file.undefined'
+					);
+				}
+
+				$model->delete();
+			} catch (Throwable $e) {
+				$exceptions[$id] = $e;
+			}
+		}
+
+		if ($exceptions !== []) {
+			throw new Exception(
+				key: 'file.delete.multiple',
+				details: $exceptions
+			);
+		}
+	}
+
+	/**
+	 * Creates a files collection from an array of props
+	 *
+	 * @param array<array<string, mixed>> $files
+	 */
+	public static function factory(
+		array $files,
+		Page|Site|User $parent
+	): static {
 		$collection = new static([], $parent);
 
 		foreach ($files as $props) {
@@ -106,6 +162,7 @@ class Files extends Collection
 	/**
 	 * Finds a file by its filename
 	 * @internal Use `$files->find()` instead
+	 * @return TValue|null
 	 */
 	public function findByKey(string $key): File|null
 	{
@@ -122,11 +179,11 @@ class Files extends Collection
 	 * human-readable format
 	 * @since 3.6.0
 	 *
-	 * @param string|null|false $locale Locale for number formatting,
-	 *                                  `null` for the current locale,
-	 *                                  `false` to disable number formatting
+	 * @param $locale Locale for number formatting,
+	 *               `null` for the current locale,
+	 *               `false` to disable number formatting
 	 */
-	public function niceSize($locale = null): string
+	public function niceSize(string|false|null $locale = null): string
 	{
 		return F::niceSize($this->size(), $locale);
 	}
@@ -144,6 +201,7 @@ class Files extends Collection
 	/**
 	 * Returns the collection sorted by
 	 * the sort number and the filename
+	 * @return static<TValue>
 	 */
 	public function sorted(): static
 	{
@@ -153,6 +211,7 @@ class Files extends Collection
 	/**
 	 * Filter all files by the given template
 	 *
+	 * @param string|list<string>|null $template
 	 * @return $this|static
 	 */
 	public function template(string|array|null $template): static

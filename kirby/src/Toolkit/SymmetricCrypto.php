@@ -11,27 +11,26 @@ use SensitiveParameter;
  * User-friendly and safe abstraction for symmetric
  * authenticated encryption and decryption using the
  * PHP `sodium` extension
- * @since 3.9.8
  *
- * @package   Kirby Toolkit
- * @author    Lukas Bestle <lukas@getkirby.com>
- * @link      https://getkirby.com
  * @copyright Bastian Allgeier
  * @license   https://opensource.org/licenses/MIT
+ * @since     3.9.8
  */
 class SymmetricCrypto
 {
 	/**
 	 * Cache for secret keys derived from the password
 	 * indexed by the used salt and limits
+	 *
+	 * @var array<string, string>
 	 */
 	protected array $secretKeysByOptions = [];
 
 	/**
 	 * Initializes the keys used for crypto, both optional
 	 *
-	 * @param string|null $password Password to be derived into a `$secretKey`
-	 * @param string|null $secretKey 256-bit key, alternatively a `$password` can be used
+	 * @param $password Password to be derived into a `$secretKey`
+	 * @param $secretKey 256-bit key, alternatively a `$password` can be used
 	 */
 	public function __construct(
 		#[SensitiveParameter]
@@ -40,23 +39,19 @@ class SymmetricCrypto
 		protected string|null $secretKey = null,
 	) {
 		if ($password !== null && $secretKey !== null) {
-			throw new InvalidArgumentException('Passing both a secret key and a password is not supported');
+			throw new InvalidArgumentException(
+				message: 'Passing both a secret key and a password is not supported'
+			);
 		}
 
-		if ($secretKey !== null && strlen($secretKey) !== SODIUM_CRYPTO_SECRETBOX_KEYBYTES) {
-			throw new InvalidArgumentException('Invalid secret key length, expected ' . SODIUM_CRYPTO_SECRETBOX_KEYBYTES . ' bytes');
+		if (
+			$secretKey !== null &&
+			strlen($secretKey) !== SODIUM_CRYPTO_SECRETBOX_KEYBYTES
+		) {
+			throw new InvalidArgumentException(
+				message: 'Invalid secret key length, expected ' . SODIUM_CRYPTO_SECRETBOX_KEYBYTES . ' bytes'
+			);
 		}
-	}
-
-	/**
-	 * Hide values of secrets when printing the object
-	 */
-	public function __debugInfo(): array
-	{
-		return [
-			'hasPassword'  => isset($this->password),
-			'hasSecretKey' => isset($this->secretKey),
-		];
 	}
 
 	/**
@@ -74,24 +69,42 @@ class SymmetricCrypto
 	}
 
 	/**
-	 * Decrypts JSON data encrypted by `SymmetricCrypto::encrypt()` using the secret key or password
+	 * Hide values of secrets when printing the object
 	 *
-	 * <code>
+	 * @return array{hasPassword: bool, hasSecretKey: bool}
+	 */
+	public function __debugInfo(): array
+	{
+		return [
+			'hasPassword'  => isset($this->password),
+			'hasSecretKey' => isset($this->secretKey),
+		];
+	}
+
+	/**
+	 * Decrypts JSON data encrypted by `SymmetricCrypto::encrypt()`
+	 * using the secret key or password
+	 *
+	 * ```php
 	 * // decryption with a password
-	 * $crypto    = new SymmetricCrypto(password: 'super secure');
-	 * $plaintext = $crypto->decrypt('a very confidential string');
+	 * $crypto     = new SymmetricCrypto(password: 'super secure');
+	 * $ciphertext = $crypto->encrypt('a very confidential string');
+	 * $plaintext  = $crypto->decrypt($ciphertext);
+	 * // $plaintext: 'a very confidential string'
 	 *
 	 * // decryption with a previously generated key
 	 * $crypto    = new SymmetricCrypto(secretKey: $secretKey);
 	 * $plaintext = $crypto->decrypt('{"mode":"secretbox"...}');
-	 * </code>
+	 * ```
 	 */
 	public function decrypt(string $json): string
 	{
 		$props = Json::decode($json);
 
 		if (($props['mode'] ?? null) !== 'secretbox') {
-			throw new InvalidArgumentException('Unsupported encryption mode "' . ($props['mode'] ?? '') . '"');
+			throw new InvalidArgumentException(
+				message: 'Unsupported encryption mode "' . ($props['mode'] ?? '') . '"'
+			);
 		}
 
 		if (
@@ -100,7 +113,9 @@ class SymmetricCrypto
 			isset($props['salt']) !== true ||
 			isset($props['limits']) !== true
 		) {
-			throw new InvalidArgumentException('Input data does not contain all required props');
+			throw new InvalidArgumentException(
+				message: 'Input data does not contain all required props'
+			);
 		}
 
 		$data   = base64_decode($props['data']);
@@ -108,10 +123,16 @@ class SymmetricCrypto
 		$salt   = base64_decode($props['salt']);
 		$limits = $props['limits'];
 
-		$plaintext = sodium_crypto_secretbox_open($data, $nonce, $this->secretKey($salt, $limits));
+		$plaintext = sodium_crypto_secretbox_open(
+			$data,
+			$nonce,
+			$this->secretKey($salt, $limits)
+		);
 
 		if (is_string($plaintext) !== true) {
-			throw new LogicException('Encrypted string was tampered with');
+			throw new LogicException(
+				message: 'Encrypted string was tampered with'
+			);
 		}
 
 		return $plaintext;
@@ -120,7 +141,7 @@ class SymmetricCrypto
 	/**
 	 * Encrypts a string using the secret key or password
 	 *
-	 * <code>
+	 * ```php
 	 * // encryption with a password
 	 * $crypto     = new SymmetricCrypto(password: 'super secure');
 	 * $ciphertext = $crypto->encrypt('a very confidential string');
@@ -129,7 +150,9 @@ class SymmetricCrypto
 	 * $crypto     = new SymmetricCrypto();
 	 * $ciphertext = $crypto->encrypt('a very confidential string');
 	 * $secretKey  = $crypto->secretKey();
-	 * </code>
+	 * ```
+	 *
+	 * @return non-empty-string
 	 */
 	public function encrypt(
 		#[SensitiveParameter]
@@ -162,11 +185,22 @@ class SymmetricCrypto
 	}
 
 	/**
+	 * Wipes a variable from memory if it is a string
+	 */
+	protected function memzero(mixed &$value): void
+	{
+		if (is_string($value) === true) {
+			sodium_memzero($value);
+			$value = '';
+		}
+	}
+
+	/**
 	 * Returns the binary secret key, optionally derived from the password
 	 * or randomly generated
 	 *
-	 * @param string|null $salt Salt for password-based key derivation
-	 * @param array|null $limits Processing limits for password-based key derivation
+	 * @param $salt Salt for password-based key derivation
+	 * @param array{int, int}|null $limits Processing limits for password-based key derivation
 	 */
 	public function secretKey(
 		#[SensitiveParameter]
@@ -177,14 +211,15 @@ class SymmetricCrypto
 			return $this->secretKey;
 		}
 
-		// derive from password
 		if (isset($this->password) === true) {
 			if ($salt === null || $limits === null) {
-				throw new InvalidArgumentException('Salt and limits are required when deriving a secret key from a password');
+				throw new InvalidArgumentException(
+					message: 'Salt and limits are required when deriving a secret key from a password'
+				);
 			}
 
-			// access from cache
 			$options = $salt . ':' . implode(',', $limits);
+
 			if (isset($this->secretKeysByOptions[$options]) === true) {
 				return $this->secretKeysByOptions[$options];
 			}
@@ -199,18 +234,6 @@ class SymmetricCrypto
 			);
 		}
 
-		// generate a random key
 		return $this->secretKey = random_bytes(SODIUM_CRYPTO_SECRETBOX_KEYBYTES);
-	}
-
-	/**
-	 * Wipes a variable from memory if it is a string
-	 */
-	protected function memzero(mixed &$value): void
-	{
-		if (is_string($value) === true) {
-			sodium_memzero($value);
-			$value = '';
-		}
 	}
 }

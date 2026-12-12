@@ -3,21 +3,25 @@
 namespace Kirby\Cms;
 
 use Closure;
+use Kirby\Content\ImmutableMemoryStorage;
+use Kirby\Content\MemoryStorage;
+use Kirby\Content\VersionCache;
 use Kirby\Exception\InvalidArgumentException;
 use Kirby\Exception\LogicException;
 use Kirby\Filesystem\F;
-use Kirby\Form\Form;
+use Kirby\Filesystem\File as FilesystemFile;
+use Kirby\Image\Darkroom;
+use Kirby\Toolkit\BlockCollectionAccess;
 use Kirby\Uuid\Uuid;
 use Kirby\Uuid\Uuids;
 
 /**
  * FileActions
  *
- * @package   Kirby Cms
- * @author    Bastian Allgeier <bastian@getkirby.com>
- * @link      https://getkirby.com
  * @copyright Bastian Allgeier
  * @license   https://getkirby.com/license
+ *
+ * @mixin File
  */
 trait FileActions
 {
@@ -25,13 +29,6 @@ trait FileActions
 		File $file,
 		string|null $extension = null
 	): File {
-		if (
-			$extension === null ||
-			$extension === $file->extension()
-		) {
-			return $file;
-		}
-
 		return $file->changeName($file->name(), false, $extension);
 	}
 
@@ -39,8 +36,9 @@ trait FileActions
 	 * Renames the file (optionally also the extension).
 	 * The store is used to actually execute this.
 	 *
-	 * @throws \Kirby\Exception\LogicException
+	 * @throws LogicException
 	 */
+	#[BlockCollectionAccess]
 	public function changeName(
 		string $name,
 		bool $sanitize = true,
@@ -63,43 +61,60 @@ trait FileActions
 			return $this;
 		}
 
-		return $this->commit('changeName', ['file' => $this, 'name' => $name, 'extension' => $extension], function ($oldFile, $name, $extension) {
-			$newFile = $oldFile->clone([
-				'filename' => $name . '.' . $extension,
-			]);
+		return $this->commit(
+			action:    'changeName',
+			arguments: [
+				'file'      => $this,
+				'name'      => $name,
+				'extension' => $extension
+			],
+			callback: function (
+				File $oldFile,
+				string $name,
+				string $extension
+			): File {
+				$newFile = $oldFile->clone([
+					'filename' => $name . '.' . $extension,
+				]);
 
-			// remove all public versions, lock and clear UUID cache
-			$oldFile->unpublish();
+				// remove all public versions, lock and clear UUID cache
+				$oldFile->unpublish();
 
-			if ($oldFile->exists() === false) {
+				if ($oldFile->exists() === false) {
+					return $newFile;
+				}
+
+				if ($newFile->exists() === true) {
+					throw new LogicException(
+						message: 'The new file exists and cannot be overwritten'
+					);
+				}
+
+				// rename the main file
+				F::move($oldFile->root(), $newFile->root());
+
+				// hard reset for the version cache
+				// to avoid broken/overlapping file references
+				VersionCache::reset();
+
+				// move the content storage versions
+				$oldFile->storage()->moveAll(to: $newFile->storage());
+
+				// update collections
+				$newFile->parent()->files()->remove($oldFile->id());
+				$newFile->parent()->files()->set($newFile->id(), $newFile);
+
+				$newFile->uuid()?->populate();
+
 				return $newFile;
 			}
-
-			if ($newFile->exists() === true) {
-				throw new LogicException('The new file exists and cannot be overwritten');
-			}
-
-			// rename the main file
-			F::move($oldFile->root(), $newFile->root());
-
-			// move the content storage versions
-			foreach ($oldFile->storage()->all() as $version => $lang) {
-				$content = $oldFile->storage()->read($version, $lang);
-				$oldFile->storage()->delete($version, $lang);
-				$newFile->storage()->create($version, $lang, $content);
-			}
-
-			// update collections
-			$newFile->parent()->files()->remove($oldFile->id());
-			$newFile->parent()->files()->set($newFile->id(), $newFile);
-
-			return $newFile;
-		});
+		);
 	}
 
 	/**
 	 * Changes the file's sorting number in the meta file
 	 */
+	#[BlockCollectionAccess]
 	public function changeSort(int $sort): static
 	{
 		// skip if the sort number stays the same
@@ -108,101 +123,98 @@ trait FileActions
 		}
 
 		return $this->commit(
-			'changeSort',
-			['file' => $this, 'position' => $sort],
-			fn ($file, $sort) => $file->save(['sort' => $sort])
+			action:    'changeSort',
+			arguments: [
+				'file'     => $this,
+				'position' => $sort
+			],
+			callback: function (File $file, int $sort): File {
+				// make sure to update the sort in the changes version as well
+				// otherwise the new sort would be lost as soon as the changes are saved
+				if ($file->version('changes')->exists() === true) {
+					$file->version('changes')->update(['sort' => $sort]);
+				}
+
+				return $file->save(['sort' => $sort], 'default');
+			}
 		);
 	}
 
 	/**
 	 * @return $this|static
 	 */
+	#[BlockCollectionAccess]
 	public function changeTemplate(string|null $template): static
 	{
 		if ($template === $this->template()) {
 			return $this;
 		}
 
-		$arguments = [
-			'file'     => $this,
-			'template' => $template ?? 'default'
-		];
+		return $this->commit(
+			action:    'changeTemplate',
+			arguments: [
+				'file'     => $this,
+				'template' => $template ?? 'default'
+			],
+			callback: function (File $oldFile, string $template): File {
+				// convert to new template/blueprint incl. content
+				$file = $oldFile->convertTo($template);
 
-		return $this->commit('changeTemplate', $arguments, function ($oldFile, $template) {
-			// convert to new template/blueprint incl. content
-			$file = $oldFile->convertTo($template);
+				// resize the file if configured by new blueprint
+				$create = $file->blueprint()->create();
+				$file   = $file->manipulate($create);
 
-			// update template, prefer unset over writing `default`
-			if ($template === 'default') {
-				$template = null;
+				return $file;
 			}
-
-			$file = $file->update(['template' => $template]);
-
-			// resize the file if configured by new blueprint
-			$create = $file->blueprint()->create();
-			$file   = $file->manipulate($create);
-
-			return $file;
-		});
+		);
 	}
 
 	/**
 	 * Commits a file action, by following these steps
 	 *
-	 * 1. checks the action rules
-	 * 2. sends the before hook
-	 * 3. commits the store action
-	 * 4. sends the after hook
-	 * 5. returns the result
+	 * 1. checks the action guards
+	 * 2. applies the `before` hook
+	 * 3. checks the action guards again
+	 * 4. runs the action callback
+	 * 5. updates the app-wide model state
+	 * 6. applies the `after` hook, flushes the pages cache
+	 *    and returns the result of the hook
 	 */
 	protected function commit(
 		string $action,
 		array $arguments,
 		Closure $callback
 	): mixed {
-		$old            = $this->hardcopy();
-		$kirby          = $this->kirby();
-		$argumentValues = array_values($arguments);
+		$commit = new ModelCommit(
+			model: $this,
+			action: $action
+		);
 
-		$this->rules()->$action(...$argumentValues);
-		$kirby->trigger('file.' . $action . ':before', $arguments);
-
-		$result = $callback(...$argumentValues);
-
-		$argumentsAfter = match ($action) {
-			'create' => ['file' => $result],
-			'delete' => ['status' => $result, 'file' => $old],
-			default  => ['newFile' => $result, 'oldFile' => $old]
-		};
-
-		$kirby->trigger('file.' . $action . ':after', $argumentsAfter);
-
-		$kirby->cache('pages')->flush();
-		return $result;
+		return $commit->call($arguments, $callback);
 	}
 
 	/**
 	 * Copy the file to the given page
-	 * @internal
 	 */
+	#[BlockCollectionAccess]
 	public function copy(Page $page): static
 	{
-		F::copy($this->root(), $page->root() . '/' . $this->filename());
-		$copy = $page->clone()->file($this->filename());
+		F::copy(
+			$this->root(),
+			$page->root() . '/' . $this->filename()
+		);
 
-		foreach ($this->storage()->all() as $version => $lang) {
-			$content = $this->storage()->read($version, $lang);
-			$copy->storage()->create($version, $lang, $content);
-		}
+		$copy = new static([
+			'parent'   => $page,
+			'filename' => $this->filename(),
+		]);
 
-		// ensure the content is re-read after copying it
-		// @todo find a more elegant way
-		$copy = $page->clone()->file($this->filename());
+		$this->storage()->copyAll(to: $copy->storage());
 
 		// overwrite with new UUID (remove old, add new)
 		if (Uuids::enabled() === true) {
 			$copy = $copy->save(['uuid' => Uuid::generate()]);
+			$copy->uuid()->populate();
 		}
 
 		return $copy;
@@ -214,55 +226,74 @@ trait FileActions
 	 * writing, so it can be replaced by any other
 	 * way of generating files.
 	 *
-	 * @param bool $move If set to `true`, the source will be deleted
-	 * @throws \Kirby\Exception\InvalidArgumentException
-	 * @throws \Kirby\Exception\LogicException
+	 * @param $move If set to `true`, the source will be deleted
+	 * @throws InvalidArgumentException
+	 * @throws LogicException
 	 */
-	public static function create(array $props, bool $move = false): File
+	#[BlockCollectionAccess]
+	public static function create(array $props, bool $move = false): static
 	{
-		if (isset($props['source'], $props['parent']) === false) {
-			throw new InvalidArgumentException('Please provide the "source" and "parent" props for the File');
-		}
-
-		// prefer the filename from the props
-		$props['filename'] = F::safeName($props['filename'] ?? basename($props['source']));
-
-		$props['model'] = strtolower($props['template'] ?? 'default');
+		$props = static::normalizeProps($props);
 
 		// create the basic file and a test upload object
-		$file = static::factory($props);
-		$upload = $file->asset($props['source']);
+		$file = File::factory([
+			...$props,
+			'content'      => null,
+			'translations' => null,
+		]);
 
-		// gather content
-		$content = $props['content'] ?? [];
+		$upload   = $file->assetFactory($props['source']);
+		$existing = null;
+
+		// check the rules before any user input is passed
+		// through the field classes
+		$file->guards()->ensureExecutable('create', $upload);
+
+		// merge the content with the defaults and run it through
+		// the fields to apply their save handlers
+		$props['content'] = $file->createContent($props['content']);
+
+		// reuse the existing content if the uploaded file
+		// is identical to an existing file
+		if ($file->exists() === true) {
+			$existing = $file->parent()->file($file->filename());
+
+			if (
+				$file->sha1() === $upload->sha1() &&
+				$file->template() === $existing->template()
+			) {
+				// read the content of the existing file and use it
+				$props['content'] = $existing->content()->toArray();
+			}
+		}
 
 		// make sure that a UUID gets generated
 		// and added to content right away
-		if (
-			Uuids::enabled() === true &&
-			empty($content['uuid']) === true
-		) {
-			// sets the current uuid if it is the exact same file
-			if ($file->exists() === true) {
-				$existing = $file->parent()->file($file->filename());
-
-				if (
-					$file->sha1() === $upload->sha1() &&
-					$file->template() === $existing->template()
-				) {
-					// use existing content data if it is the exact same file
-					$content = $existing->content()->toArray();
-				}
-			}
-
-			$content['uuid'] ??= Uuid::generate();
+		if (Uuids::enabled() === true) {
+			$props['content']['uuid'] ??= Uuid::generate();
 		}
 
-		// create a form for the file
-		$form = Form::for($file, ['values' => $content]);
+		// keep the initial storage class
+		$storage = $file->storage()::class;
+
+		// make sure that the temporary page is stored in memory
+		$file->changeStorage(
+			toStorage: MemoryStorage::class,
+			// when there’s already an existing file,
+			// we need to make sure that the content is
+			// copied to memory and the existing content
+			// storage entry is not deleted by this step
+			copy: $existing !== null
+		);
 
 		// inject the content
-		$file = $file->clone(['content' => $form->strings(true)]);
+		$file->setContent($props['content']);
+
+		// inject the translations and run their content through
+		// the fields to apply their save handlers
+		$file->setTranslations(
+			$file->createTranslations($props['translations'] ?? null)
+		);
 
 		// if the format is different from the original,
 		// we need to already rename it so that the correct file rules
@@ -270,69 +301,93 @@ trait FileActions
 		$create = $file->blueprint()->create();
 
 		// run the hook
-		$arguments = compact('file', 'upload');
-		return $file->commit('create', $arguments, function ($file, $upload) use ($create, $move) {
-			// remove all public versions, lock and clear UUID cache
-			$file->unpublish();
+		return $file->commit(
+			action:    'create',
+			arguments: [
+				'file'   => $file,
+				'upload' => $upload
+			],
+			callback: function (
+				File $file,
+				FilesystemFile $upload
+			) use ($create, $move, $storage): File {
+				// remove all public versions, lock and clear UUID cache
+				$file->unpublish();
 
-			// only move the original source if intended
-			$method = $move === true ? 'move' : 'copy';
+				// only move the original source if intended
+				$method = $move === true ? 'move' : 'copy';
 
-			// overwrite the original
-			if (F::$method($upload->root(), $file->root(), true) !== true) {
-				throw new LogicException('The file could not be created');
+				// overwrite the original
+				if (F::$method($upload->root(), $file->root(), true) !== true) {
+					// @codeCoverageIgnoreStart
+					throw new LogicException(
+						message: 'The file could not be created'
+					);
+					// @codeCoverageIgnoreEnd
+				}
+
+				// store the content first, manipulate() works on a fresh clone
+				$file->changeStorage($storage);
+
+				// resize the file on upload if configured
+				$file = $file->manipulate($create);
+
+				$file->uuid()?->populate();
+
+				// return a fresh clone
+				return $file->clone();
 			}
-
-			// resize the file on upload if configured
-			$file = $file->manipulate($create);
-
-			// store the content if necessary
-			// (always create files in the default language)
-			$file->save(
-				$file->content()->toArray(),
-				$file->kirby()->defaultLanguage()?->code()
-			);
-
-			// add the file to the list of siblings
-			$file->siblings()->append($file->id(), $file);
-
-			// return a fresh clone
-			return $file->clone();
-		});
+		);
 	}
 
 	/**
 	 * Deletes the file. The store is used to
 	 * manipulate the filesystem or whatever you prefer.
 	 */
+	#[BlockCollectionAccess]
 	public function delete(): bool
 	{
-		return $this->commit('delete', ['file' => $this], function ($file) {
-			// remove all public versions, lock and clear UUID cache
-			$file->unpublish();
+		return $this->commit(
+			action:    'delete',
+			arguments: ['file' => $this],
+			callback:  function (File $file): bool {
+				$old = $file->clone();
 
-			foreach ($file->storage()->all() as $version => $lang) {
-				$file->storage()->delete($version, $lang);
+				// keep the content in iummtable memory storage
+				// to still have access to it in after hooks
+				$file->changeStorage(ImmutableMemoryStorage::class);
+
+				// clear UUID cache
+				$file->uuid()?->clear();
+
+				// remove all public versions and clear the UUID cache
+				$old->unpublish();
+
+				// delete all versions
+				$old->versions()->delete();
+
+				// delete the file from disk
+				F::remove($old->root());
+
+				return true;
 			}
-
-			F::remove($file->root());
-
-			// remove the file from the sibling collection
-			$file->parent()->files()->remove($file);
-
-			return true;
-		});
+		);
 	}
 
 	/**
 	 * Resizes/crops the original file with Kirby's thumb handler
 	 */
+	#[BlockCollectionAccess]
 	public function manipulate(array|null $options = []): static
 	{
 		// nothing to process
 		if (empty($options) === true || $this->isResizable() === false) {
 			return $this;
 		}
+
+		// apply the options on top of the defaults
+		// instead of the global thumb settings
+		$options = [...Darkroom::defaultOptions(), ...$options];
 
 		// generate image file and overwrite it in place
 		$this->kirby()->thumb($this->root(), $this->root(), $options);
@@ -347,12 +402,42 @@ trait FileActions
 		return $file;
 	}
 
+	protected static function normalizeProps(array $props): array
+	{
+		// Prevent injecting blueprint as this always must be derived from
+		// the template/model name and blueprint object in the app,
+		// never directly be supplied by the caller
+		unset($props['blueprint']);
+
+		if (isset($props['source'], $props['parent']) === false) {
+			throw new InvalidArgumentException(
+				message: 'Please provide the "source" and "parent" props for the File'
+			);
+		}
+
+		$content  = (array)($props['content']  ?? []);
+		$template = $props['template'] ?? 'default';
+
+		// prefer the filename from the props
+		$filename = $props['filename'] ?? basename($props['source']);
+		$filename = F::safeName($filename);
+
+		return [
+			...$props,
+			'content'  => $content,
+			'filename' => $filename,
+			'model'    => $props['model'] ?? $template,
+			'template' => $template,
+		];
+	}
+
 	/**
 	 * Move the file to the public media folder
 	 * if it's not already there.
 	 *
 	 * @return $this
 	 */
+	#[BlockCollectionAccess]
 	public function publish(): static
 	{
 		Media::publish($this, $this->mediaRoot());
@@ -366,54 +451,45 @@ trait FileActions
 	 * finally decides what it will support as
 	 * source.
 	 *
-	 * @param bool $move If set to `true`, the source will be deleted
-	 * @throws \Kirby\Exception\LogicException
+	 * @param $move If set to `true`, the source will be deleted
+	 * @throws LogicException
 	 */
+	#[BlockCollectionAccess]
 	public function replace(string $source, bool $move = false): static
 	{
 		$file = $this->clone();
 
-		$arguments = [
-			'file' => $file,
-			'upload' => $file->asset($source)
-		];
+		return $this->commit(
+			action:    'replace',
+			arguments: [
+				'file'   => $file,
+				'upload' => $file->assetFactory($source)
+			],
+			callback: function (
+				File $file,
+				FilesystemFile $upload
+			) use ($move): File {
+				// delete all public versions
+				$file->unpublish(true);
 
-		return $this->commit('replace', $arguments, function ($file, $upload) use ($move) {
-			// delete all public versions
-			$file->unpublish(true);
+				// only move the original source if intended
+				$method = $move === true ? 'move' : 'copy';
 
-			// only move the original source if intended
-			$method = $move === true ? 'move' : 'copy';
+				// overwrite the original
+				if (F::$method($upload->root(), $file->root(), true) !== true) {
+					throw new LogicException(
+						message: 'The file could not be created'
+					);
+				}
 
-			// overwrite the original
-			if (F::$method($upload->root(), $file->root(), true) !== true) {
-				throw new LogicException('The file could not be created');
+				// apply the resizing/crop options from the blueprint
+				$create = $file->blueprint()->create();
+				$file   = $file->manipulate($create);
+
+				// return a fresh clone
+				return $file->clone();
 			}
-
-			// apply the resizing/crop options from the blueprint
-			$create = $file->blueprint()->create();
-			$file   = $file->manipulate($create);
-
-			// return a fresh clone
-			return $file->clone();
-		});
-	}
-
-	/**
-	 * Stores the content on disk
-	 * @internal
-	 */
-	public function save(
-		array|null $data = null,
-		string|null $languageCode = null,
-		bool $overwrite = false
-	): static {
-		$file = parent::save($data, $languageCode, $overwrite);
-
-		// update model in siblings collection
-		$file->parent()->files()->set($file->id(), $file);
-
-		return $file;
+		);
 	}
 
 	/**
@@ -421,15 +497,13 @@ trait FileActions
 	 *
 	 * @return $this
 	 */
+	#[BlockCollectionAccess]
 	public function unpublish(bool $onlyMedia = false): static
 	{
 		// unpublish media files
 		Media::unpublish($this->parent()->mediaRoot(), $this);
 
 		if ($onlyMedia !== true) {
-			// remove the lock
-			$this->lock()?->remove();
-
 			// clear UUID cache
 			$this->uuid()?->clear();
 		}
@@ -441,8 +515,9 @@ trait FileActions
 	 * Updates the file's data and ensures that
 	 * media files get wiped if `focus` changed
 	 *
-	 * @throws \Kirby\Exception\InvalidArgumentException If the input array contains invalid values
+	 * @throws InvalidArgumentException If the input array contains invalid values
 	 */
+	#[BlockCollectionAccess]
 	public function update(
 		array|null $input = null,
 		string|null $languageCode = null,

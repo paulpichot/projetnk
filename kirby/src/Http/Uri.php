@@ -5,18 +5,16 @@ namespace Kirby\Http;
 use Kirby\Cms\App;
 use Kirby\Exception\InvalidArgumentException;
 use SensitiveParameter;
+use Stringable;
 use Throwable;
 
 /**
  * Uri builder class
  *
- * @package   Kirby Http
- * @author    Bastian Allgeier <bastian@getkirby.com>
- * @link      https://getkirby.com
  * @copyright Bastian Allgeier
  * @license   https://opensource.org/licenses/MIT
  */
-class Uri
+class Uri implements Stringable
 {
 	/**
 	 * Cache for the current Uri object
@@ -24,9 +22,16 @@ class Uri
 	public static Uri|null $current = null;
 
 	/**
+	 * Supported schemes
+	 *
+	 * @var list<string>
+	 */
+	protected static array $schemes = ['http', 'https', 'ftp'];
+
+	/**
 	 * The fragment after the hash
 	 */
-	protected string|false|null $fragment;
+	protected string|null $fragment;
 
 	/**
 	 * The host address
@@ -34,14 +39,14 @@ class Uri
 	protected string|null $host;
 
 	/**
-	 * The optional password for basic authentication
-	 */
-	protected string|false|null $password;
-
-	/**
 	 * The optional list of params
 	 */
 	protected Params $params;
+
+	/**
+	 * The optional password for basic authentication
+	 */
+	protected string|false|null $password;
 
 	/**
 	 * The optional path
@@ -67,12 +72,6 @@ class Uri
 	 * https or http
 	 */
 	protected string|null $scheme;
-
-	/**
-	 * Supported schemes
-	 */
-	protected static array $schemes = ['http', 'https', 'ftp'];
-
 	protected bool $slash;
 
 	/**
@@ -83,7 +82,7 @@ class Uri
 	/**
 	 * Creates a new URI object
 	 *
-	 * @param array $inject Additional props to inject if a URL string is passed
+	 * @param $inject Additional props to inject if a URL string is passed
 	 */
 	public function __construct(array|string $props = [], array $inject = [])
 	{
@@ -92,16 +91,15 @@ class Uri
 			// colon in the string but the string is a relative URL
 			if (Url::isAbsolute($props) === false) {
 				$props = 'https://getkirby.com/' . $props;
-				$props = parse_url($props);
+				$props = parse_url($props) ?: [];
 				unset($props['scheme'], $props['host']);
 			} else {
-				$props = parse_url($props);
+				$props = parse_url($props) ?: [];
 			}
 
 			$props['username'] = $props['user'] ?? null;
 			$props['password'] = $props['pass'] ?? null;
-
-			$props = array_merge($props, $inject);
+			$props             = [...$props, ...$inject];
 		}
 
 		// parse the path and extract params
@@ -214,11 +212,11 @@ class Uri
 			return static::$current;
 		}
 
-		if ($app = App::instance(null, true)) {
+		if ($app = App::instance(lazy: true)) {
 			$environment = $app->environment();
-		} else {
-			$environment = new Environment();
 		}
+
+		$environment ??= new Environment();
 
 		return new static($environment->requestUrl(), $props);
 	}
@@ -230,7 +228,7 @@ class Uri
 	 */
 	public function domain(): string|null
 	{
-		if (empty($this->host) === true || $this->host === '/') {
+		if ($this->host === null || $this->host === '' || $this->host === '/') {
 			return null;
 		}
 
@@ -245,7 +243,7 @@ class Uri
 
 		if (
 			$this->port !== null &&
-			in_array($this->port, [80, 443]) === false
+			in_array($this->port, [80, 443], true) === false
 		) {
 			$domain .= ':' . $this->port;
 		}
@@ -253,9 +251,18 @@ class Uri
 		return $domain;
 	}
 
+	/**
+	 * Returns the fragment after the hash
+	 * @since 5.1.0
+	 */
+	public function fragment(): string|null
+	{
+		return $this->fragment;
+	}
+
 	public function hasFragment(): bool
 	{
-		return empty($this->fragment) === false;
+		return $this->fragment !== null && $this->fragment !== '';
 	}
 
 	public function hasPath(): bool
@@ -281,9 +288,15 @@ class Uri
 	 */
 	public function idn(): static
 	{
-		if (empty($this->host) === false) {
-			$this->setHost(Idn::decode($this->host));
+		if ($this->isAbsolute() === true) {
+			$host = Idn::decode($this->host);
+
+			// preserve the original host if the conversion failed
+			if ($host !== false) {
+				$this->setHost($host);
+			}
 		}
+
 		return $this;
 	}
 
@@ -293,13 +306,35 @@ class Uri
 	 */
 	public static function index(array $props = []): static
 	{
-		if ($app = App::instance(null, true)) {
+		if ($app = App::instance(lazy: true)) {
 			$url = $app->url('index');
-		} else {
-			$url = (new Environment())->baseUrl();
 		}
 
+		$url ??= (new Environment())->baseUrl();
+
 		return new static($url, $props);
+	}
+
+	/**
+	 * Inherit query, params and fragment from a parent Uri;
+	 * the Uri's own values win over the parent's
+	 * @since 5.2.0
+	 * @return $this
+	 */
+	public function inherit(Uri|string $parent): static
+	{
+		if (is_string($parent) === true) {
+			$parent = new static($parent);
+		}
+
+		$this->setQuery($this->query->toArray() + $parent->query()->toArray());
+		$this->setParams($this->params->toArray() + $parent->params()->toArray());
+
+		if ($this->hasFragment() === false) {
+			$this->setFragment($parent->fragment());
+		}
+
+		return $this;
 	}
 
 	/**
@@ -307,7 +342,44 @@ class Uri
 	 */
 	public function isAbsolute(): bool
 	{
-		return empty($this->host) === false;
+		return $this->host !== null && $this->host !== '';
+	}
+
+	/**
+	 * Parses the path inside the props and extracts
+	 * the params unless disabled
+	 *
+	 * @return array<string, mixed> Modified props array
+	 */
+	protected static function parsePath(array $props): array
+	{
+		// extract params, the rest is the path;
+		// only do this if not explicitly disabled (set to `false`)
+		if (isset($props['params']) === false || $props['params'] !== false) {
+			$extract           = Params::extract($props['path']);
+			$props['params'] ??= $extract['params'];
+			$props['path']     = $extract['path'];
+			$props['slash']  ??= $extract['slash'];
+
+			return $props;
+		}
+
+		// use the full path;
+		// automatically detect the trailing slash from it if possible
+		if (is_string($props['path']) === true) {
+			$props['slash'] = str_ends_with($props['path'], '/') === true;
+		}
+
+		return $props;
+	}
+
+	/**
+	 * Returns the Uri's query object
+	 * @since 6.0.0
+	 */
+	public function query(): Query
+	{
+		return $this->query;
 	}
 
 	/**
@@ -315,7 +387,8 @@ class Uri
 	 */
 	public function setFragment(string|null $fragment = null): static
 	{
-		$this->fragment = $fragment ? ltrim($fragment, '#') : null;
+		$fragment       = ltrim($fragment ?? '', '#');
+		$this->fragment = $fragment !== '' ? $fragment : null;
 		return $this;
 	}
 
@@ -372,10 +445,10 @@ class Uri
 			$port = null;
 		}
 
-		if ($port !== null) {
-			if ($port < 1 || $port > 65535) {
-				throw new InvalidArgumentException('Invalid port format: ' . $port);
-			}
+		if ($port !== null && ($port < 1 || $port > 65535)) {
+			throw new InvalidArgumentException(
+				message: 'Invalid port format: ' . $port
+			);
 		}
 
 		$this->port = $port;
@@ -396,8 +469,13 @@ class Uri
 	 */
 	public function setScheme(string|null $scheme = null): static
 	{
-		if ($scheme !== null && in_array($scheme, static::$schemes) === false) {
-			throw new InvalidArgumentException('Invalid URL scheme: ' . $scheme);
+		if (
+			$scheme !== null &&
+			in_array($scheme, static::$schemes, true) === false
+		) {
+			throw new InvalidArgumentException(
+				message: 'Invalid URL scheme: ' . $scheme
+			);
 		}
 
 		$this->scheme = $scheme;
@@ -427,6 +505,8 @@ class Uri
 
 	/**
 	 * Converts the Url object to an array
+	 *
+	 * @return array<string, mixed>
 	 */
 	public function toArray(): array
 	{
@@ -445,9 +525,16 @@ class Uri
 		return $array;
 	}
 
-	public function toJson(...$arguments): string
+	public function toJson(int $flags = 0, int $depth = 512): string
 	{
-		return json_encode($this->toArray(), ...$arguments);
+		/** @var string $json */
+		$json = json_encode(
+			$this->toArray(),
+			$flags | JSON_THROW_ON_ERROR,
+			$depth
+		);
+
+		return $json;
 	}
 
 	/**
@@ -458,22 +545,25 @@ class Uri
 		$url   = $this->base();
 		$slash = true;
 
-		if (empty($url) === true) {
+		if ($url === null || $url === '') {
 			$url   = '/';
 			$slash = false;
 		}
 
-		$path = $this->path->toString($slash) . $this->params->toString(true);
+		// relative root URLs already start with a slash,
+		// another one would turn params into a host (`//page:2`)
+		$path  = $this->path->toString($slash);
+		$path .= $this->params->toString($slash === true || $path !== '');
 
-		if ($this->slash && $slash === true) {
+		if ($this->slash === true && ($path !== '' || $slash === true)) {
 			$path .= '/';
 		}
 
 		$url .= $path;
 		$url .= $this->query->toString(true);
 
-		if (empty($this->fragment) === false) {
-			$url .= '#' . $this->fragment;
+		if ($this->hasFragment() === true) {
+			$url .= '#' . $this->fragment();
 		}
 
 		return $url;
@@ -487,37 +577,15 @@ class Uri
 	 */
 	public function unIdn(): static
 	{
-		if (empty($this->host) === false) {
-			$this->setHost(Idn::encode($this->host));
+		if ($this->isAbsolute() === true) {
+			$host = Idn::encode($this->host);
+
+			// preserve the original host if the conversion failed
+			if ($host !== false) {
+				$this->setHost($host);
+			}
 		}
+
 		return $this;
-	}
-
-	/**
-	 * Parses the path inside the props and extracts
-	 * the params unless disabled
-	 *
-	 * @return array Modified props array
-	 */
-	protected static function parsePath(array $props): array
-	{
-		// extract params, the rest is the path;
-		// only do this if not explicitly disabled (set to `false`)
-		if (isset($props['params']) === false || $props['params'] !== false) {
-			$extract           = Params::extract($props['path']);
-			$props['params'] ??= $extract['params'];
-			$props['path']     = $extract['path'];
-			$props['slash']  ??= $extract['slash'];
-
-			return $props;
-		}
-
-		// use the full path;
-		// automatically detect the trailing slash from it if possible
-		if (is_string($props['path']) === true) {
-			$props['slash'] = substr($props['path'], -1, 1) === '/';
-		}
-
-		return $props;
 	}
 }

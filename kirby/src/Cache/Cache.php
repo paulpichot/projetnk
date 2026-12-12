@@ -10,25 +10,17 @@ use Closure;
  * foundation for other cache drivers
  * by extending it
  *
- * @package   Kirby Cache
- * @author    Bastian Allgeier <bastian@getkirby.com>
- * @link      https://getkirby.com
  * @copyright Bastian Allgeier
  * @license   https://opensource.org/licenses/MIT
  */
 abstract class Cache
 {
 	/**
-	 * Stores all options for the driver
-	 */
-	protected array $options = [];
-
-	/**
 	 * Sets all parameters which are needed to connect to the cache storage
 	 */
-	public function __construct(array $options = [])
-	{
-		$this->options = $options;
+	public function __construct(
+		protected array $options = []
+	) {
 	}
 
 	/**
@@ -38,29 +30,21 @@ abstract class Cache
 	 */
 	public function created(string $key): int|false
 	{
-		// get the Value object
 		$value = $this->retrieve($key);
 
-		// check for a valid Value object
 		if ($value instanceof Value === false) {
 			return false;
 		}
 
-		// return the expires timestamp
 		return $value->created();
 	}
 
 	/**
 	 * Returns whether the cache is ready to
-	 * store values
+	 * store values;
+	 * this needs to be defined by the driver
 	 */
-	public function enabled(): bool
-	{
-		// TODO: Make this method abstract in a future
-		// release to ensure that cache drivers override it;
-		// until then, we assume that the cache is enabled
-		return true;
-	}
+	abstract public function enabled(): bool;
 
 	/**
 	 * Determines if an item exists in the cache
@@ -69,7 +53,6 @@ abstract class Cache
 	{
 		return $this->expired($key) === false;
 	}
-
 
 	/**
 	 * Calculates the expiration timestamp
@@ -81,27 +64,7 @@ abstract class Cache
 			return 0;
 		}
 
-		// calculate the time
 		return time() + ($minutes * 60);
-	}
-
-	/**
-	 * Checks when an item in the cache expires;
-	 * returns the expiry timestamp on success, null if the
-	 * item never expires and false if the item does not exist
-	 */
-	public function expires(string $key): int|false|null
-	{
-		// get the Value object
-		$value = $this->retrieve($key);
-
-		// check for a valid Value object
-		if ($value instanceof Value === false) {
-			return false;
-		}
-
-		// return the expires timestamp
-		return $value->expires();
 	}
 
 	/**
@@ -123,6 +86,22 @@ abstract class Cache
 	}
 
 	/**
+	 * Checks when an item in the cache expires;
+	 * returns the expiry timestamp on success, null if the
+	 * item never expires and false if the item does not exist
+	 */
+	public function expires(string $key): int|false|null
+	{
+		$value = $this->retrieve($key);
+
+		if ($value instanceof Value === false) {
+			return false;
+		}
+
+		return $value->expires();
+	}
+
+	/**
 	 * Flushes the entire cache and returns
 	 * whether the operation was successful;
 	 * this needs to be defined by the driver
@@ -132,20 +111,18 @@ abstract class Cache
 	/**
 	 * Gets an item from the cache
 	 *
-	 * <code>
-	 *   // get an item from the cache driver
-	 *   $value = $cache->get('value');
+	 * ```php
+	 * // get an item from the cache driver
+	 * $value = $cache->get('value');
 	 *
-	 *   // return a default value if the requested item isn't cached
-	 *   $value = $cache->get('value', 'default value');
-	 * </code>
+	 * // return a default value if the requested item isn't cached
+	 * $value = $cache->get('value', 'default value');
+	 * ```
 	 */
 	public function get(string $key, $default = null)
 	{
-		// get the Value
 		$value = $this->retrieve($key);
 
-		// check for a valid cache value
 		if ($value instanceof Value === false) {
 			return $default;
 		}
@@ -156,7 +133,6 @@ abstract class Cache
 			return $default;
 		}
 
-		// return the pure value
 		return $value->value();
 	}
 
@@ -172,14 +148,14 @@ abstract class Cache
 		Closure $result,
 		int $minutes = 0
 	) {
-		$value  = $this->get($key);
-		$result = $value ?? $result();
+		$value = $this->get($key);
 
 		if ($value === null) {
-			$this->set($key, $result, $minutes);
+			$value = $result();
+			$this->set($key, $value, $minutes);
 		}
 
-		return $result;
+		return $value;
 	}
 
 	/**
@@ -199,11 +175,13 @@ abstract class Cache
 	 */
 	public function modified(string $key): int|false
 	{
-		return static::created($key);
+		return $this->created($key);
 	}
 
 	/**
 	 * Returns all passed cache options
+	 *
+	 * @return array<string, mixed>
 	 */
 	public function options(): array
 	{
@@ -229,10 +207,10 @@ abstract class Cache
 	 * returns whether the operation was successful;
 	 * this needs to be defined by the driver
 	 *
-	 * <code>
-	 *   // put an item in the cache for 15 minutes
-	 *   $cache->set('value', 'my value', 15);
-	 * </code>
+	 * ```php
+	 * // put an item in the cache for 15 minutes
+	 * $cache->set('value', 'my value', 15);
+	 * ```
 	 */
 	abstract public function set(string $key, $value, int $minutes = 0): bool;
 }

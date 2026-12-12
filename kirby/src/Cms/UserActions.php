@@ -3,15 +3,17 @@
 namespace Kirby\Cms;
 
 use Closure;
+use Kirby\Content\ImmutableMemoryStorage;
+use Kirby\Content\MemoryStorage;
 use Kirby\Data\Data;
 use Kirby\Data\Json;
 use Kirby\Exception\LogicException;
 use Kirby\Exception\PermissionException;
 use Kirby\Filesystem\Dir;
 use Kirby\Filesystem\F;
-use Kirby\Form\Form;
 use Kirby\Http\Idn;
 use Kirby\Toolkit\A;
+use Kirby\Toolkit\BlockCollectionAccess;
 use Kirby\Toolkit\Str;
 use SensitiveParameter;
 use Throwable;
@@ -19,162 +21,201 @@ use Throwable;
 /**
  * UserActions
  *
- * @package   Kirby Cms
- * @author    Bastian Allgeier <bastian@getkirby.com>
- * @link      https://getkirby.com
  * @copyright Bastian Allgeier
  * @license   https://getkirby.com/license
+ *
+ * @mixin User
  */
 trait UserActions
 {
 	/**
 	 * Changes the user email address
 	 */
+	#[BlockCollectionAccess]
 	public function changeEmail(string $email): static
 	{
 		$email = trim($email);
 
-		return $this->commit('changeEmail', ['user' => $this, 'email' => Idn::decodeEmail($email)], function ($user, $email) {
-			$user = $user->clone([
-				'email' => $email
-			]);
+		return $this->commit(
+			action:    'changeEmail',
+			arguments: [
+				'user'  => $this,
+				'email' => Idn::decodeEmail($email)
+			],
+			callback: function (User $user, string $email): User {
+				$user = $user->clone(['email' => $email]);
+				$user->updateCredentials(['email' => $email]);
 
-			$user->updateCredentials([
-				'email' => $email
-			]);
+				// the email challenge was confirmed for the old address,
+				// so the opt-in must not carry over to the new one
+				if ($user->secret('email') === true) {
+					$user->writeSecret('email', null);
 
-			// update the users collection
-			$user->kirby()->users()->set($user->id(), $user);
+					// keep the user logged in to the current browser
+					if ($user->isLoggedIn() === true) {
+						$user->loginPasswordless();
+					}
+				}
 
-			return $user;
-		});
+				return $user;
+			}
+		);
 	}
 
 	/**
 	 * Changes the user language
 	 */
+	#[BlockCollectionAccess]
 	public function changeLanguage(string $language): static
 	{
-		return $this->commit('changeLanguage', ['user' => $this, 'language' => $language], function ($user, $language) {
-			$user = $user->clone([
-				'language' => $language,
-			]);
+		return $this->commit(
+			action:    'changeLanguage',
+			arguments: ['user' => $this, 'language' => $language],
+			callback:  function (User $user, string $language): User {
+				$user = $user->clone(['language' => $language]);
+				$user->updateCredentials(['language' => $language]);
 
-			$user->updateCredentials([
-				'language' => $language
-			]);
-
-			// update the users collection
-			$user->kirby()->users()->set($user->id(), $user);
-
-			return $user;
-		});
+				return $user;
+			}
+		);
 	}
 
 	/**
 	 * Changes the screen name of the user
 	 */
+	#[BlockCollectionAccess]
 	public function changeName(string $name): static
 	{
-		$name = trim($name);
+		$name = trim(strip_tags($name));
 
-		return $this->commit('changeName', ['user' => $this, 'name' => $name], function ($user, $name) {
-			$user = $user->clone([
-				'name' => $name
-			]);
+		return $this->commit(
+			action:    'changeName',
+			arguments: ['user' => $this, 'name' => $name],
+			callback:  function (User $user, string $name): User {
+				$user = $user->clone(['name' => $name]);
+				$user->updateCredentials(['name' => $name]);
 
-			$user->updateCredentials([
-				'name' => $name
-			]);
-
-			// update the users collection
-			$user->kirby()->users()->set($user->id(), $user);
-
-			return $user;
-		});
+				return $user;
+			}
+		);
 	}
 
 	/**
 	 * Changes the user password
+	 *
+	 * If this method is used with user input, it is recommended to also
+	 * confirm the current password by the user via `::validatePassword()`
 	 */
+	#[BlockCollectionAccess]
 	public function changePassword(
 		#[SensitiveParameter]
 		string $password
 	): static {
-		return $this->commit('changePassword', ['user' => $this, 'password' => $password], function ($user, $password) {
-			$user = $user->clone([
-				'password' => $password = User::hashPassword($password)
-			]);
+		return $this->commit(
+			action:    'changePassword',
+			arguments: ['user' => $this, 'password' => $password],
+			callback:  function (
+				User $user,
+				#[SensitiveParameter]
+				string $password
+			): User {
+				$user = $user->clone([
+					'password' => $password = static::hashPassword($password)
+				]);
 
-			$user->writePassword($password);
+				$user->writePassword($password);
 
-			// update the users collection
-			$user->kirby()->users()->set($user->id(), $user);
+				// keep the user logged in to the current browser
+				// if they changed their own password
+				// (regenerate the session token, update the login timestamp)
+				if ($user->isLoggedIn() === true) {
+					$user->loginPasswordless();
+				}
 
-			// keep the user logged in to the current browser
-			// if they changed their own password
-			// (regenerate the session token, update the login timestamp)
-			if ($user->isLoggedIn() === true) {
-				$user->loginPasswordless();
+				return $user;
 			}
-
-			return $user;
-		});
+		);
 	}
 
 	/**
 	 * Changes the user role
 	 */
+	#[BlockCollectionAccess]
 	public function changeRole(string $role): static
 	{
-		return $this->commit('changeRole', ['user' => $this, 'role' => $role], function ($user, $role) {
-			$user = $user->clone([
-				'role' => $role,
-			]);
+		return $this->commit(
+			action:    'changeRole',
+			arguments: ['user' => $this, 'role' => $role],
+			callback:  function (User $user, string $role): User {
+				$user = $user->clone(['role' => $role]);
+				$user->updateCredentials(['role' => $role]);
 
-			$user->updateCredentials([
-				'role' => $role
-			]);
+				return $user;
+			}
+		);
+	}
 
-			// update the users collection
-			$user->kirby()->users()->set($user->id(), $user);
+	/**
+	 * Stores secrets for the user
+	 * @since 6.0.0
+	 */
+	#[BlockCollectionAccess]
+	public function changeSecret(
+		string $secret,
+		#[SensitiveParameter]
+		mixed $content
+	): static {
+		return $this->commit(
+			action:    'changeSecret',
+			arguments: [
+				'user'        => $this,
+				'secret'      => $secret,
+				'credentials' => $content
+			],
+			callback: function (
+				User $user,
+				string $secret,
+				mixed $credentials
+			): User {
+				$this->writeSecret($secret, $credentials);
 
-			return $user;
-		});
+				// keep the user logged in to the current browser
+				// (regenerate the session token, update the login timestamp)
+				if ($user->isLoggedIn() === true) {
+					$user->loginPasswordless();
+				}
+
+				return $user;
+			}
+		);
 	}
 
 	/**
 	 * Changes the user's TOTP secret
 	 * @since 4.0.0
+	 * @deprecated 6.0.0 Use `self::changeSecret('totp')` instead
 	 */
+	#[BlockCollectionAccess]
 	public function changeTotp(
 		#[SensitiveParameter]
 		string|null $secret
 	): static {
-		return $this->commit('changeTotp', ['user' => $this, 'secret' => $secret], function ($user, $secret) {
-			$this->writeSecret('totp', $secret);
-
-			// keep the user logged in to the current browser
-			// if they changed their own TOTP secret
-			// (regenerate the session token, update the login timestamp)
-			if ($user->isLoggedIn() === true) {
-				$user->loginPasswordless();
-			}
-
-			return $user;
-		});
+		$this->guards()->ensureExecutable('changeSecret', 'totp', $secret);
+		return $this->changeSecret('totp', $secret);
 	}
 
 	/**
 	 * Commits a user action, by following these steps
 	 *
-	 * 1. checks the action rules
-	 * 2. sends the before hook
-	 * 3. commits the action
-	 * 4. sends the after hook
-	 * 5. returns the result
+	 * 1. checks the action guards
+	 * 2. applies the `before` hook
+	 * 3. checks the action guards again
+	 * 4. runs the action callback
+	 * 5. updates the app-wide model state
+	 * 6. applies the `after` hook, flushes the pages cache
+	 *    and returns the result of the hook
 	 *
-	 * @throws \Kirby\Exception\PermissionException
+	 * @throws PermissionException If the user is the almighty Kirby user
 	 */
 	protected function commit(
 		string $action,
@@ -182,86 +223,116 @@ trait UserActions
 		Closure $callback
 	): mixed {
 		if ($this->isKirby() === true) {
-			throw new PermissionException('The Kirby user cannot be changed');
+			throw new PermissionException(
+				message: 'The Kirby user cannot be changed'
+			);
 		}
 
-		$old            = $this->hardcopy();
-		$kirby          = $this->kirby();
-		$argumentValues = array_values($arguments);
+		$commit = new ModelCommit(
+			model: $this,
+			action: $action
+		);
 
-		$this->rules()->$action(...$argumentValues);
-		$kirby->trigger('user.' . $action . ':before', $arguments);
-
-		$result = $callback(...$argumentValues);
-
-		$argumentsAfter = match ($action) {
-			'create' => ['user' => $result],
-			'delete' => ['status' => $result, 'user' => $old],
-			default  => ['newUser' => $result, 'oldUser' => $old]
-		};
-
-		$kirby->trigger('user.' . $action . ':after', $argumentsAfter);
-
-		$kirby->cache('pages')->flush();
-		return $result;
+		return $commit->call($arguments, $callback);
 	}
 
 	/**
 	 * Creates a new User from the given props and returns a new User object
 	 */
-	public static function create(array|null $props = null): User
+	#[BlockCollectionAccess]
+	public static function create(array $props): User
 	{
-		$data = $props;
+		$input = $props;
+		$props = self::normalizeProps($props);
 
-		if (isset($props['email']) === true) {
-			$data['email'] = Idn::decodeEmail($props['email']);
-		}
-
-		if (isset($props['password']) === true) {
-			$data['password'] = User::hashPassword($props['password']);
-		}
-
-		$props['role'] = $props['model'] = strtolower($props['role'] ?? 'default');
-
-		$user = User::factory($data);
-
-		// create a form for the user
-		$form = Form::for($user, [
-			'values' => $props['content'] ?? []
+		// create the instance without content or translations
+		// to avoid that the user is created in memory storage
+		$user = User::factory([
+			...$props,
+			'content'      => null,
+			'translations' => null
 		]);
 
+		// check the rules before any user input is passed
+		// through the field classes
+		$user->guards()->ensureExecutable('create', $input);
+
+		// merge the content with the defaults and run it through
+		// the fields to apply their save handlers
+		$props['content'] = $user->createContent($props['content']);
+
+		// keep the initial storage class
+		$storage = $user->storage()::class;
+
+		// make sure that the temporary user is stored in memory
+		$user->changeStorage(MemoryStorage::class);
+
 		// inject the content
-		$user = $user->clone(['content' => $form->strings(true)]);
+		$user->setContent($props['content']);
+
+		// inject the translations and run their content through
+		// the fields to apply their save handlers
+		$user->setTranslations(
+			$user->createTranslations($props['translations'] ?? null)
+		);
 
 		// run the hook
-		return $user->commit('create', ['user' => $user, 'input' => $props], function ($user, $props) {
-			$user->writeCredentials([
-				'email'    => $user->email(),
-				'language' => $user->language(),
-				'name'     => $user->name()->value(),
-				'role'     => $user->role()->id(),
-			]);
+		return $user->commit(
+			action:    'create',
+			arguments: ['user' => $user, 'input' => $input],
+			callback:  function (User $user) use ($storage): User {
+				$user->writeCredentials([
+					'email'    => $user->email(),
+					'language' => $user->language(),
+					'name'     => $user->name()->value(),
+					'role'     => $user->role()->id(),
+				]);
 
-			$user->writePassword($user->password());
+				$user->writePassword($user->password());
+				$user->changeStorage($storage);
 
-			// always create users in the default language
-			if ($user->kirby()->multilang() === true) {
-				$languageCode = $user->kirby()->defaultLanguage()->code();
-			} else {
-				$languageCode = null;
+				// write the user data
+				return $user;
 			}
+		);
+	}
 
-			// add the user to users collection
-			$user->kirby()->users()->add($user);
+	/**
+	 * Creates a new avatar for the user
+	 */
+	#[BlockCollectionAccess]
+	public function createAvatar(string $source, string $extension, bool $move = false): static
+	{
+		return $this->commit(
+			action:    'createAvatar',
+			arguments: [
+				'user'      => $this,
+				'source'    => $source,
+				'extension' => $extension
+			],
+			callback: function (
+				User $user,
+				string $source,
+				string $extension
+			) use ($move): User {
+				$user->createFile(
+					props: [
+						'filename' => 'profile.' . $extension,
+						'template' => 'avatar',
+						'source'   => $source
+					],
+					move: $move
+				);
 
-			// write the user data
-			return $user->save($user->content()->toArray(), $languageCode);
-		});
+				return $user;
+			}
+		);
 	}
 
 	/**
 	 * Returns a random user id
 	 */
+	#[BlockCollectionAccess]
 	public function createId(): string
 	{
 		$length = 8;
@@ -269,9 +340,8 @@ trait UserActions
 		do {
 			try {
 				$id = Str::random($length);
-				if (UserRules::validId($this, $id) === true) {
-					return $id;
-				}
+				$this->guards()->validators()->validateId($id);
+				return $id;
 
 				// we can't really test for a random match
 				// @codeCoverageIgnoreStart
@@ -285,28 +355,79 @@ trait UserActions
 	/**
 	 * Deletes the user
 	 *
-	 * @throws \Kirby\Exception\LogicException
+	 * @throws LogicException
 	 */
+	#[BlockCollectionAccess]
 	public function delete(): bool
 	{
-		return $this->commit('delete', ['user' => $this], function ($user) {
-			if ($user->exists() === false) {
+		return $this->commit(
+			action:    'delete',
+			arguments: ['user' => $this],
+			callback:  function (User $user): bool {
+				$old = $user->clone();
+
+				// keep the content in iummtable memory storage
+				// to still have access to it in after hooks
+				$user->changeStorage(ImmutableMemoryStorage::class);
+
+				// delete all files individually
+				foreach ($old->files() as $file) {
+					$file->delete();
+				}
+
+				// delete all versions,
+				// the plain text storage handler will then clean
+				// up the directory if it's empty
+				$old->versions()->delete();
+
+				// delete the user directory to get rid
+				// of the .htpasswd and index.php files.
+				// we need to solve this at a later point with
+				// something like a credential storage
+				Dir::remove($old->root());
+
 				return true;
 			}
+		);
+	}
 
-			// delete all public assets for this user
-			Dir::remove($user->mediaRoot());
+	/**
+	 * Deletes the existing avatar if it exists
+	 */
+	#[BlockCollectionAccess]
+	public function deleteAvatar(): bool
+	{
+		return $this->commit(
+			action:    'deleteAvatar',
+			arguments: ['user' => $this],
+			callback:  fn (User $user): bool => $user->avatar()->delete()
+		);
+	}
 
-			// delete the user directory
-			if (Dir::remove($user->root()) !== true) {
-				throw new LogicException('The user directory for "' . $user->email() . '" could not be deleted');
-			}
+	protected static function normalizeProps(array $props): array
+	{
+		// Prevent injecting blueprint as this always must be derived from
+		// the template/model name and blueprint object in the app,
+		// never directly be supplied by the caller
+		unset($props['blueprint']);
 
-			// remove the user from users collection
-			$user->kirby()->users()->remove($user);
+		$content = (array)($props['content'] ?? []);
+		$role    = $props['role']    ?? 'default';
 
-			return true;
-		});
+		if (isset($props['email']) === true) {
+			$props['email'] = Idn::decodeEmail($props['email']);
+		}
+
+		if (isset($props['password']) === true) {
+			$props['password'] = static::hashPassword($props['password']);
+		}
+
+		return [
+			...$props,
+			'content' => $content,
+			'model'   => $props['model'] ?? $role,
+			'role'    => $role
+		];
 	}
 
 	/**
@@ -361,22 +482,81 @@ trait UserActions
 	}
 
 	/**
+	 * Replaces the existing avatar for the user
+	 */
+	#[BlockCollectionAccess]
+	public function replaceAvatar(string $source, string $extension, bool $move = false): static
+	{
+		return $this->commit(
+			action:    'replaceAvatar',
+			arguments: [
+				'user'      => $this,
+				'source'    => $source,
+				'extension' => $extension
+			],
+			callback: function (
+				User $user,
+				string $source,
+				string $extension
+			) use ($move): User {
+				$oldAvatar = $user->avatar();
+
+				// if the file type stayed the same, we can fall back to the
+				// replace method, which is the cleanest solution here.
+				if ($oldAvatar->extension() === $extension) {
+					$oldAvatar->replace(
+						source: $source,
+						move: $move
+					);
+
+					return $user;
+				}
+
+				// check if the user can delete the old avatar,
+				// but don't delete it yet. If creating the new one fails
+				// we can still keep the old one around
+				$oldAvatar->guards()->ensureExecutable('delete');
+
+				// try to create the new avatar
+				$user->createFile(
+					props: [
+						'filename' => 'profile.' . $extension,
+						'template' => 'avatar',
+						'source'   => $source,
+					],
+					move: $move
+				);
+
+				// if the new avatar was successfully created,
+				// delete the old one to make sure that we don't have two.
+				$oldAvatar->delete();
+
+				return $user;
+			}
+		);
+	}
+
+	/**
 	 * Updates the user data
 	 */
+	#[BlockCollectionAccess]
 	public function update(
 		array|null $input = null,
 		string|null $languageCode = null,
 		bool $validate = false
 	): static {
+		/** @var User $user */
 		$user = parent::update($input, $languageCode, $validate);
 
 		// set auth user data only if the current user is this user
 		if ($user->isLoggedIn() === true) {
 			$this->kirby()->auth()->setUser($user);
-		}
 
-		// update the users collection
-		$user->kirby()->users()->set($user->id(), $user);
+			ModelState::update(
+				method: 'set',
+				current: $user,
+			);
+		}
 
 		return $user;
 	}
@@ -392,7 +572,42 @@ trait UserActions
 			$credentials['email'] = Str::lower(trim($credentials['email']));
 		}
 
-		return $this->writeCredentials(array_merge($this->credentials(), $credentials));
+		return $this->writeCredentials([
+			...$this->credentials(),
+			...$credentials
+		]);
+	}
+
+	/**
+	 * Writes a secret without guards and hooks and keeps the password
+	 * timestamp, for state that must not end the user's sessions
+	 * (e.g. the signature counter of a passkey after a login)
+	 *
+	 * @internal
+	 * @throws LogicException If the key is the password
+	 * @since 6.0.0
+	 */
+	#[BlockCollectionAccess]
+	public function updateSecret(
+		string $key,
+		#[SensitiveParameter]
+		mixed $secret
+	): bool {
+		// a new password must always end the other sessions
+		if ($key === 'password') {
+			throw new LogicException(
+				message: 'The password cannot be updated without ending the sessions'
+			);
+		}
+
+		$timestamp = $this->passwordTimestamp();
+		$result    = $this->writeSecret($key, $secret);
+
+		if ($timestamp !== null) {
+			touch($this->secretsFile(), $timestamp);
+		}
+
+		return $result;
 	}
 
 	/**

@@ -2,6 +2,7 @@
 
 namespace Kirby\Panel\Lab;
 
+use Kirby\Cms\Inventory;
 use Kirby\Exception\NotFoundException;
 use Kirby\Filesystem\Dir;
 use Kirby\Filesystem\F;
@@ -10,15 +11,12 @@ use Kirby\Http\Response;
 /**
  * One or multiple lab examples with one or multiple tabs
  *
- * @internal
- * @since 4.0.0
- * @codeCoverageIgnore
- *
- * @package   Kirby Panel
- * @author    Bastian Allgeier <bastian@getkirby.com>
- * @link      https://getkirby.com
  * @copyright Bastian Allgeier
  * @license   https://getkirby.com/license
+ * @since     4.0.0
+ *
+ * @internal
+ * @codeCoverageIgnore
  */
 class Example
 {
@@ -34,7 +32,9 @@ class Example
 		$this->root = $this->parent->root() . '/' . $this->id;
 
 		if ($this->exists() === false) {
-			throw new NotFoundException('The example could not be found');
+			throw new NotFoundException(
+				message: 'The example could not be found'
+			);
 		}
 
 		$this->tabs = $this->collectTabs();
@@ -43,11 +43,11 @@ class Example
 
 	public function collectTab(string|null $tab): string|null
 	{
-		if (empty($this->tabs) === true) {
+		if ($this->tabs === []) {
 			return null;
 		}
 
-		if (array_key_exists($tab, $this->tabs) === true) {
+		if ($tab !== null && array_key_exists($tab, $this->tabs) === true) {
 			return $tab;
 		}
 
@@ -58,7 +58,7 @@ class Example
 	{
 		$tabs = [];
 
-		foreach (Dir::inventory($this->root)['children'] as $child) {
+		foreach (Inventory::for($this->root)['children'] as $child) {
 			$tabs[$child['dirname']] = [
 				'name'  => $child['dirname'],
 				'label' => $child['slug'],
@@ -71,7 +71,7 @@ class Example
 
 	public function exists(): bool
 	{
-		return is_dir($this->root) === true;
+		return Dir::exists($this->root, $this->parent->root()) === true;
 	}
 
 	public function file(string $filename): string
@@ -126,7 +126,13 @@ class Example
 			return null;
 		}
 
-		return F::read($file);
+		$content = F::read($file);
+
+		if ($content === false) {
+			return null;
+		}
+
+		return $content;
 	}
 
 	public function root(): string
@@ -171,7 +177,7 @@ class Example
 		return [
 			'image' => [
 				'icon' => $this->parent->icon(),
-				'back' => 'white',
+				'back' => 'light-dark(white, var(--color-gray-800))',
 			],
 			'text' => $this->title(),
 			'link' => $this->url()

@@ -3,37 +3,37 @@
 namespace Kirby\Cms;
 
 use Kirby\Filesystem\F;
+use Kirby\Plugin\Assets;
+use Kirby\Plugin\Plugin;
 use Kirby\Toolkit\A;
+use Kirby\Toolkit\Html as BaseHtml;
 
 /**
  * The `Html` class provides methods for building
  * common HTML tags and also contains some helper
  * methods.
  *
- * @package   Kirby Cms
- * @author    Bastian Allgeier <bastian@getkirby.com>
- * @link      https://getkirby.com
  * @copyright Bastian Allgeier
  * @license   https://getkirby.com/license
  */
-class Html extends \Kirby\Toolkit\Html
+class Html extends BaseHtml
 {
 	/**
 	 * Creates one or multiple CSS link tags
 	 * @since 3.7.0
 	 *
-	 * @param string|array $url Relative or absolute URLs, an array of URLs or `@auto` for automatic template css loading
-	 * @param string|array|null $options Pass an array of attributes for the link tag or a media attribute string
+	 * @param $url Relative or absolute URLs, an array of URLs or `@auto` for automatic template css loading
+	 * @param $options Pass an array of attributes for the link tag or a media attribute string
 	 */
 	public static function css(
-		string|array|Plugin|PluginAssets $url,
+		string|array|Plugin|Assets $url,
 		string|array|null $options = null
 	): string|null {
 		if ($url instanceof Plugin) {
 			$url = $url->assets();
 		}
 
-		if ($url instanceof PluginAssets) {
+		if ($url instanceof Assets) {
 			$url = $url->css()->values(fn ($asset) => $asset->url());
 		}
 
@@ -49,7 +49,9 @@ class Html extends \Kirby\Toolkit\Html
 		$kirby = App::instance();
 
 		if ($url === '@auto') {
-			if (!$url = Url::toTemplateAsset('css/templates', 'css')) {
+			$url = Url::toTemplateAsset('css/templates', 'css');
+
+			if ($url === null) {
 				return null;
 			}
 		}
@@ -65,26 +67,9 @@ class Html extends \Kirby\Toolkit\Html
 
 		$url  = ($kirby->component('css'))($kirby, $url, $options);
 		$url  = Url::to($url);
-		$attr = array_merge((array)$options, [
-			'href' => $url
-		]);
+		$attr = [...$options ?? [], 'href' => $url];
 
 		return '<link ' . static::attr($attr) . '>';
-	}
-
-	/**
-	 * Generates an `a` tag with an absolute Url
-	 *
-	 * @param string|null $href Relative or absolute Url
-	 * @param string|array|null $text If `null`, the link will be used as link text. If an array is passed, each element will be added unencoded
-	 * @param array $attr Additional attributes for the a tag.
-	 */
-	public static function link(
-		string|null $href = null,
-		string|array|null $text = null,
-		array $attr = []
-	): string {
-		return parent::link(Url::to($href), $text, $attr);
 	}
 
 	/**
@@ -92,14 +77,14 @@ class Html extends \Kirby\Toolkit\Html
 	 * @since 3.7.0
 	 */
 	public static function js(
-		string|array|Plugin|PluginAssets $url,
-		string|array|bool|null $options = null
+		string|array|Plugin|Assets $url,
+		array|bool|null $options = null
 	): string|null {
 		if ($url instanceof Plugin) {
 			$url = $url->assets();
 		}
 
-		if ($url instanceof PluginAssets) {
+		if ($url instanceof Assets) {
 			$url = $url->js()->values(fn ($asset) => $asset->url());
 		}
 
@@ -115,16 +100,33 @@ class Html extends \Kirby\Toolkit\Html
 		$kirby = App::instance();
 
 		if ($url === '@auto') {
-			if (!$url = Url::toTemplateAsset('js/templates', 'js')) {
+			$url = Url::toTemplateAsset('js/templates', 'js');
+
+			if ($url === null) {
 				return null;
 			}
 		}
 
 		$url  = ($kirby->component('js'))($kirby, $url, $options);
 		$url  = Url::to($url);
-		$attr = array_merge((array)$options, ['src' => $url]);
+		$attr = [...$options ?? [], 'src' => $url];
 
 		return '<script ' . static::attr($attr) . '></script>';
+	}
+
+	/**
+	 * Generates an `a` tag with an absolute Url
+	 *
+	 * @param $href Relative or absolute Url
+	 * @param $text If `null`, the link will be used as link text. If an array is passed, each element will be added unencoded
+	 * @param $attr Additional attributes for the a tag.
+	 */
+	public static function link(
+		string|null $href = null,
+		string|array|null $text = null,
+		array $attr = []
+	): string {
+		return parent::link(Url::to($href), $text, $attr);
 	}
 
 	/**

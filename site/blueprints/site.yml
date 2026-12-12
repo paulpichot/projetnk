@@ -73,6 +73,35 @@ tabs:
             query: site.files.filterBy("extension", "in", ["png", "svg", "ico"])
             uploads: favicon
 
+  campaign:
+    label: Bandeau
+    icon: megaphone
+    fields:
+      campaign_bar:
+        label: Afficher le bandeau
+        type: toggle
+      campaign_text:
+        label: Texte
+        type: writer
+        inline: true
+        marks:
+          - bold
+          - sup
+      campaign_cta:
+        label: Bouton
+        type: text
+        placeholder: Je donne
+        help: Desktop seulement
+        width: 1/2
+      campaign_link:
+        label: Lien
+        type: link
+        options:
+          - page
+          - url
+        help: Vide = Nous soutenir
+        width: 1/2
+
   menus:
     label: Menus
     icon: menu

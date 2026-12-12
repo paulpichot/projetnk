@@ -15,24 +15,35 @@ use Kirby\Uuid\Uuid;
 /**
  * Representation and parse of a single KirbyTag.
  *
- * @package   Kirby Text
- * @author    Bastian Allgeier <bastian@getkirby.com>
- * @link      https://getkirby.com
  * @copyright Bastian Allgeier
  * @license   https://opensource.org/licenses/MIT
- *
- * @todo remove the following psalm suppress when PHP >= 8.2 required
- * @psalm-suppress UndefinedAttributeClass
  */
 #[AllowDynamicProperties]
 class KirbyTag
 {
+	/**
+	 * Alias names and the tag types they point to
+	 *
+	 * @var array<string, string>
+	 */
 	public static array $aliases = [];
+
+	/**
+	 * Tag definitions with their `attr` list and `html` callback
+	 *
+	 * @var array<string, array<string, mixed>>
+	 */
 	public static array $types = [];
 
+	/**
+	 * @var array<string, mixed>
+	 */
 	public array $attrs = [];
+
+	/**
+	 * @var array<string, mixed>
+	 */
 	public array $data = [];
-	public array $options = [];
 	public string $type;
 	public string|null $value = null;
 
@@ -40,13 +51,14 @@ class KirbyTag
 		string $type,
 		string|null $value = null,
 		array $attrs = [],
-		array $data = [],
-		array $options = []
+		array $data = []
 	) {
 		// type aliases
 		if (isset(static::$types[$type]) === false) {
 			if (isset(static::$aliases[$type]) === false) {
-				throw new InvalidArgumentException('Undefined tag type: ' . $type);
+				throw new InvalidArgumentException(
+					message: 'Undefined tag type: ' . $type
+				);
 			}
 
 			$type = static::$aliases[$type];
@@ -63,17 +75,16 @@ class KirbyTag
 			$attrName = strtolower($attrName);
 
 			// applies only defined attributes to safely update
-			if (in_array($attrName, $availableAttrs) === true) {
+			if (in_array($attrName, $availableAttrs, true) === true) {
 				$this->{$attrName} = $attrValue;
 			}
 		}
 
-		$this->attrs   = $attrs;
-		$this->data    = $data;
-		$this->options = $options;
-		$this->$type   = $value;
-		$this->type    = $type;
-		$this->value   = $value;
+		$this->attrs = $attrs;
+		$this->data  = $data;
+		$this->$type = $value;
+		$this->type  = $type;
+		$this->value = $value;
 	}
 
 	/**
@@ -98,6 +109,11 @@ class KirbyTag
 		return $this->$attr ?? null;
 	}
 
+	public function __set(string $name, mixed $value): void
+	{
+		$this->{strtolower($name)} = $value;
+	}
+
 	public function attr(string $name, $default = null)
 	{
 		$name = strtolower($name);
@@ -110,29 +126,25 @@ class KirbyTag
 	}
 
 	/**
-	 * Finds a file for the given path.
-	 * The method first searches the file
-	 * in the current parent, if it's a page.
-	 * Afterwards it uses Kirby's global file finder.
+	 * Finds a file for the given path or UUID.
+	 * UUIDs are looked up in the files of the parent first.
+	 * Paths are searched in the parent, then in the page of
+	 * a file parent and finally with Kirby's global file finder.
 	 */
 	public function file(string $path): File|null
 	{
 		$parent = $this->parent();
 
-		// check first for UUID
 		if (Uuid::is($path, 'file') === true) {
-			if (
-				is_object($parent) === true &&
-				method_exists($parent, 'files') === true
-			) {
+			if ($parent !== null && method_exists($parent, 'files') === true) {
 				$context = $parent->files();
 			}
 
-			return Uuid::for($path, $context ?? null)->model();
+			return Uuid::from($path, context: $context ?? null)->model();
 		}
 
 		if (
-			is_object($parent) === true &&
+			$parent !== null &&
 			method_exists($parent, 'file') === true &&
 			$file = $parent->file($path)
 		) {
@@ -146,7 +158,7 @@ class KirbyTag
 			return $file;
 		}
 
-		return $this->kirby()->file($path, null, true);
+		return $this->kirby()->file($path);
 	}
 
 	/**
@@ -157,22 +169,24 @@ class KirbyTag
 		return $this->data['kirby'] ?? App::instance();
 	}
 
-	public function option(string $key, $default = null)
+	/**
+	 * Returns the parent model
+	 */
+	public function parent(): ModelWithContent|null
 	{
-		return $this->options[$key] ?? $default;
+		return $this->data['parent'] ?? null;
 	}
 
 	public static function parse(
 		string $string,
-		array $data = [],
-		array $options = []
+		array $data = []
 	): static {
 		// remove the brackets, extract the first attribute (the tag type)
-		$tag  = trim(ltrim($string, '('));
+		$tag = trim(ltrim($string, '('));
 
 		// use substr instead of rtrim to keep non-tagged brackets
 		// (link: file.pdf text: Download (PDF))
-		if (substr($tag, -1) === ')') {
+		if (str_ends_with($tag, ')') === true) {
 			$tag = substr($tag, 0, -1);
 		}
 
@@ -188,7 +202,6 @@ class KirbyTag
 		// ensure that UUIDs protocols aren't matched as attributes
 		$uuids = sprintf('(?!(%s):\/\/)', implode('|', UuidUri::$schemes));
 
-		// extract all attributes
 		$regex = sprintf('/%s(%s):/i', $uuids, implode('|', $attr));
 		$search = preg_split($regex, $tag, -1, PREG_SPLIT_DELIM_CAPTURE | PREG_SPLIT_NO_EMPTY);
 
@@ -196,7 +209,7 @@ class KirbyTag
 		// convert it to arrays of keys and values
 		$chunks = array_chunk($search, 2);
 		$keys   = array_column($chunks, 0);
-		$values = array_map('trim', array_column($chunks, 1));
+		$values = array_map(trim(...), array_column($chunks, 1));
 
 		// ensure that there is a value for each key
 		// otherwise combining won't work
@@ -204,22 +217,13 @@ class KirbyTag
 			$values[] = '';
 		}
 
-		// combine the two arrays to an associative array
 		$attributes = array_combine($keys, $values);
 
 		// the first attribute is the type attribute
 		// extract and pass its value separately
 		$value = array_shift($attributes);
 
-		return new static($type, $value, $attributes, $data, $options);
-	}
-
-	/**
-	 * Returns the parent model
-	 */
-	public function parent(): ModelWithContent|null
-	{
-		return $this->data['parent'] ?? null;
+		return new static($type, $value, $attributes, $data);
 	}
 
 	public function render(): string
@@ -230,7 +234,9 @@ class KirbyTag
 			return (string)$callback($this);
 		}
 
-		throw new BadMethodCallException('Invalid tag render function in tag: ' . $this->type);
+		throw new BadMethodCallException(
+			message: 'Invalid tag render function in tag: ' . $this->type
+		);
 	}
 
 	public function type(): string

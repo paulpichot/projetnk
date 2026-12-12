@@ -12,8 +12,11 @@ tabs:
     label: Don et accroche
     icon: heart
     fields:
+      top_headline:
+        label: Haut de page
+        type: headline
       hero_image:
-        label: Photo du haut de page
+        label: Photo
         type: files
         max: 1
         multiple: false
@@ -21,33 +24,56 @@ tabs:
         query: page.images
         uploads: image
         width: 1/2
-      rgive_campaign:
-        label: Campagne RGive (formulaire de don)
-        type: url
-        placeholder: https://soutenir.projetnk.org/donner/
-        width: 1/2
-      rgive_goal:
-        label: Objectif
-        type: number
-        min: 1
-        after: contributions
-        placeholder: "500"
-        width: 1/3
-      rgive_contributors:
-        label: Contributions
-        type: number
-        min: 0
-        width: 1/3
-      rgive_deadline:
-        label: Fin de collecte
-        type: date
-        time: true
-        width: 1/3
       headline:
         label: Accroche
         type: textarea
         buttons: false
         size: small
+        width: 1/2
+
+      rgive_headline:
+        label: Formulaire de don RGive
+        type: headline
+      rgive_campaign:
+        label: Lien de la campagne
+        type: url
+        placeholder: https://soutenir.projetnk.org/donner/
+        help: Vide = lien du bouton Faire un don
+
+      goal_headline:
+        label: Bandeau d'objectif
+        type: headline
+      rgive_goal_title:
+        label: Titre du bandeau
+        type: text
+        placeholder: "Il nous reste {jours} jours pour atteindre notre objectif !"
+        help: "{jours} = jours restants"
+      rgive_goal_text:
+        label: Texte sous le titre
+        type: textarea
+        buttons: false
+        size: small
+        placeholder: Chaque don compte. Même un petit montant peut aider.
+      rgive_tiers:
+        label: Paliers d'objectif
+        type: tags
+        icon: chart
+        placeholder: 400, 500, 750
+        help: En nombre de contributions. Le bandeau affiche le prochain palier
+
+      fallback_headline:
+        label: Si RGive ne donne pas les chiffres
+        type: headline
+      rgive_contributors:
+        label: Contributions reçues
+        type: number
+        min: 0
+        width: 1/2
+      rgive_deadline:
+        label: Fin de collecte
+        type: date
+        time: true
+        width: 1/2
 
   reasons:
     label: Pourquoi nous soutenir

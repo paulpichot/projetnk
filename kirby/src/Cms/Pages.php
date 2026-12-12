@@ -2,8 +2,12 @@
 
 namespace Kirby\Cms;
 
+use Closure;
+use Kirby\Exception\Exception;
 use Kirby\Exception\InvalidArgumentException;
+use Kirby\Exception\NotFoundException;
 use Kirby\Uuid\HasUuids;
+use Throwable;
 
 /**
  * The `$pages` object refers to a
@@ -15,43 +19,46 @@ use Kirby\Uuid\HasUuids;
  * an Excel sheet, any API or any other
  * source.
  *
- * @package   Kirby Cms
- * @author    Bastian Allgeier <bastian@getkirby.com>
- * @link      https://getkirby.com
  * @copyright Bastian Allgeier
  * @license   https://getkirby.com/license
+ *
+ * @template TValue of Page
+ * @extends Collection<TValue>
  */
 class Pages extends Collection
 {
 	use HasUuids;
 
 	/**
-	 * Cache for the index only listed and unlisted pages
+	 * All registered pages methods
 	 *
-	 * @var \Kirby\Cms\Pages|null
+	 * @var array<string, Closure>
 	 */
-	protected $index = null;
+	public static array $methods = [];
+
+	/**
+	 * Cache for the index only listed and unlisted pages
+	 */
+	protected Pages|null $index = null;
 
 	/**
 	 * Cache for the index all statuses also including drafts
-	 *
-	 * @var \Kirby\Cms\Pages|null
 	 */
-	protected $indexWithDrafts = null;
+	protected Pages|null $indexWithDrafts = null;
 
 	/**
-	 * All registered pages methods
+	 * @var Page|Site|null
 	 */
-	public static array $methods = [];
+	protected object|null $parent = null;
 
 	/**
 	 * Adds a single page or
 	 * an entire second collection to the
 	 * current collection
 	 *
-	 * @param \Kirby\Cms\Pages|\Kirby\Cms\Page|string $object
+	 * @param Pages<TValue>|TValue|string|null $object
 	 * @return $this
-	 * @throws \Kirby\Exception\InvalidArgumentException When no `Page` or `Pages` object or an ID of an existing page is passed
+	 * @throws InvalidArgumentException When no `Page` or `Pages` object or an ID of an existing page is passed
 	 */
 	public function add($object): static
 	{
@@ -59,23 +66,25 @@ class Pages extends Collection
 
 		// add a pages collection
 		if ($object instanceof self) {
-			$this->data = array_merge($this->data, $object->data);
+			$this->data = [...$this->data, ...$object->data];
 
-			// add a page by id
+		// add a page by id
 		} elseif (
 			is_string($object) === true &&
 			$page = $site->find($object)
 		) {
 			$this->__set($page->id(), $page);
 
-			// add a page object
+		// add a page object
 		} elseif ($object instanceof Page) {
 			$this->__set($object->id(), $object);
 
-			// give a useful error message on invalid input;
-			// silently ignore "empty" values for compatibility with existing setups
+		// give a useful error message on invalid input;
+		// silently ignore "empty" values for compatibility with existing setups
 		} elseif (in_array($object, [null, false, true], true) !== true) {
-			throw new InvalidArgumentException('You must pass a Pages or Page object or an ID of an existing page to the Pages collection');
+			throw new InvalidArgumentException(
+				message: 'You must pass a Pages or Page object or an ID of an existing page to the Pages collection'
+			);
 		}
 
 		return $this;
@@ -91,10 +100,11 @@ class Pages extends Collection
 
 	/**
 	 * Returns all children for each page in the array
+	 * @return static<TValue>
 	 */
-	public function children(): Pages
+	public function children(): static
 	{
-		$children = new Pages([]);
+		$children = new static([]);
 
 		foreach ($this->data as $page) {
 			foreach ($page->children() as $childKey => $child) {
@@ -114,6 +124,51 @@ class Pages extends Collection
 	}
 
 	/**
+	 * Deletes the pages with the given IDs
+	 * if they exist in the collection
+	 *
+	 * @throws Exception If not all pages could be deleted
+	 */
+	public function delete(array $ids): void
+	{
+		$exceptions = [];
+		$kirby      = App::instance();
+
+		// delete all pages and collect errors
+		foreach ($ids as $id) {
+			try {
+				// Explanation: We get the page object from the global context
+				// as the objects in the pages collection itself could have rendered
+				// outdated from a sibling delete action in this loop (e.g. resorting
+				// after deleting a sibling page and leaving the object in this collection
+				// with an old root path).
+				//
+				// TODO: We can remove this part as soon
+				// as we move away from our immutable object architecture.
+				$page = $kirby->page($id);
+
+				if ($page === null || $this->has($page) === false) {
+					throw new NotFoundException(
+						key: 'page.undefined',
+					);
+				}
+
+				$page->delete();
+				$this->remove($page->id());
+			} catch (Throwable $e) {
+				$exceptions[$id] = $e;
+			}
+		}
+
+		if ($exceptions !== []) {
+			throw new Exception(
+				key: 'page.delete.multiple',
+				details: $exceptions
+			);
+		}
+	}
+
+	/**
 	 * Returns all documents of all children
 	 */
 	public function documents(): Files
@@ -123,10 +178,11 @@ class Pages extends Collection
 
 	/**
 	 * Fetch all drafts for all pages in the collection
+	 * @return static<TValue>
 	 */
-	public function drafts(): Pages
+	public function drafts(): static
 	{
-		$drafts = new Pages([]);
+		$drafts = new static([]);
 
 		foreach ($this->data as $page) {
 			foreach ($page->drafts() as $draftKey => $draft) {
@@ -139,6 +195,8 @@ class Pages extends Collection
 
 	/**
 	 * Creates a pages collection from an array of props
+	 *
+	 * @param array<array<string, mixed>> $pages
 	 */
 	public static function factory(
 		array $pages,
@@ -188,6 +246,7 @@ class Pages extends Collection
 	/**
 	 * Finds a page by its ID or URI
 	 * @internal Use `$pages->find()` instead
+	 * @return TValue|null
 	 */
 	public function findByKey(string|null $key = null): Page|null
 	{
@@ -203,7 +262,7 @@ class Pages extends Collection
 		$key = trim($key, '/');
 
 		// strip extensions from the id
-		if (strpos($key, '.') !== false) {
+		if (str_contains($key, '.') === true) {
 			$info = pathinfo($key);
 
 			if ($info['dirname'] !== '.') {
@@ -243,22 +302,21 @@ class Pages extends Collection
 
 	/**
 	 * Finds a child or child of a child recursively
-	 *
-	 * @return mixed
+	 * @return TValue|null
 	 */
 	protected function findByKeyRecursive(
 		string $id,
 		string|null $startAt = null,
 		bool $multiLang = false
-	) {
-		$path       = explode('/', $id);
-		$item       = null;
-		$query      = $startAt;
+	): Page|null {
+		$path  = explode('/', $id);
+		$item  = null;
+		$query = $startAt;
 
 		foreach ($path as $key) {
 			$collection = $item?->children() ?? $this;
 			$query      = ltrim($query . '/' . $key, '/');
-			$item       = $collection->get($query) ?? null;
+			$item       = $collection->get($query);
 
 			if (
 				$item === null &&
@@ -285,6 +343,7 @@ class Pages extends Collection
 
 	/**
 	 * Finds the currently open page
+	 * @return TValue|null
 	 */
 	public function findOpen(): Page|null
 	{
@@ -294,17 +353,10 @@ class Pages extends Collection
 	/**
 	 * Custom getter that is able to find
 	 * extension pages
-	 *
-	 * @param string $key
-	 * @param mixed $default
-	 * @return \Kirby\Cms\Page|null
+	 * @return TValue|null
 	 */
-	public function get($key, $default = null)
+	public function get(string $key, mixed $default = null): Page|null
 	{
-		if ($key === null) {
-			return null;
-		}
-
 		if ($item = parent::get($key)) {
 			return $item;
 		}
@@ -323,28 +375,24 @@ class Pages extends Collection
 	/**
 	 * Create a recursive flat index of all
 	 * pages and subpages, etc.
-	 *
-	 * @return \Kirby\Cms\Pages
+	 * @return static<TValue>
 	 */
-	public function index(bool $drafts = false)
+	public function index(bool $drafts = false): static
 	{
 		// get object property by cache mode
 		$index = $drafts === true ? $this->indexWithDrafts : $this->index;
 
-		if ($index instanceof self) {
+		if ($index instanceof Pages) {
 			return $index;
 		}
 
-		$index = new Pages([]);
+		$index = new static([]);
 
 		foreach ($this->data as $pageKey => $page) {
 			$index->data[$pageKey] = $page;
-			$pageIndex = $page->index($drafts);
 
-			if ($pageIndex) {
-				foreach ($pageIndex as $childKey => $child) {
-					$index->data[$childKey] = $child;
-				}
+			foreach ($page->index($drafts) as $childKey => $child) {
+				$index->data[$childKey] = $child;
 			}
 		}
 
@@ -357,6 +405,7 @@ class Pages extends Collection
 
 	/**
 	 * Returns all listed pages in the collection
+	 * @return static<TValue>
 	 */
 	public function listed(): static
 	{
@@ -364,20 +413,19 @@ class Pages extends Collection
 	}
 
 	/**
-	 * Returns all unlisted pages in the collection
-	 */
-	public function unlisted(): static
-	{
-		return $this->filter('isUnlisted', '==', true);
-	}
-
-	/**
 	 * Include all given items in the collection
 	 *
-	 * @param mixed ...$args
+	 * ```php
+	 * $collection1   = page('exhibitions')->children()->listed();
+	 * $collection2   = page('news')->children()->listed();
+	 * $newCollection = $collection1->merge($collection2);
+	 * ```
+	 *
+	 * @param ...$args Pages, collections or page IDs (also in arrays);
+	 *                `'drafts'` merges the drafts of the parent
 	 * @return $this|static
 	 */
-	public function merge(...$args)
+	public function merge(string|Pages|Page|array ...$args): static
 	{
 		// merge multiple arguments at once
 		if (count($args) > 1) {
@@ -398,9 +446,9 @@ class Pages extends Collection
 		}
 
 		// merge an entire collection
-		if ($args[0] instanceof self) {
-			$collection = clone $this;
-			$collection->data = array_merge($collection->data, $args[0]->data);
+		if ($args[0] instanceof Pages) {
+			$collection       = clone $this;
+			$collection->data = [...$collection->data, ...$args[0]->data];
 			return $collection;
 		}
 
@@ -413,27 +461,25 @@ class Pages extends Collection
 		// merge an array
 		if (is_array($args[0]) === true) {
 			$collection = clone $this;
+
 			foreach ($args[0] as $arg) {
 				$collection = $collection->merge($arg);
 			}
+
 			return $collection;
 		}
 
-		if (is_string($args[0]) === true) {
-			return $this->merge(App::instance()->site()->find($args[0]));
-		}
-
-		return $this;
+		return $this->merge(App::instance()->site()->find($args[0]));
 	}
 
 	/**
 	 * Filter all pages by excluding the given template
 	 * @since 3.3.0
 	 *
-	 * @param string|array $templates
-	 * @return \Kirby\Cms\Pages
+	 * @param string|list<string>|null $templates
+	 * @return $this|static
 	 */
-	public function notTemplate($templates)
+	public function notTemplate(string|array|null $templates): static
 	{
 		if (empty($templates) === true) {
 			return $this;
@@ -444,20 +490,24 @@ class Pages extends Collection
 		}
 
 		return $this->filter(
-			fn ($page) =>
-				!in_array($page->intendedTemplate()->name(), $templates)
+			fn ($page) => in_array($page->intendedTemplate()->name(), $templates, true) === false
 		);
 	}
 
 	/**
 	 * Returns an array with all page numbers
+	 *
+	 * @return list<int|null>
 	 */
 	public function nums(): array
 	{
 		return $this->pluck('num');
 	}
 
-	// Returns all listed and unlisted pages in the collection
+	/**
+	 * Returns all listed and unlisted pages in the collection
+	 * @return static<TValue>
+	 */
 	public function published(): static
 	{
 		return $this->filter('isDraft', '==', false);
@@ -466,10 +516,10 @@ class Pages extends Collection
 	/**
 	 * Filter all pages by the given template
 	 *
-	 * @param string|array $templates
-	 * @return \Kirby\Cms\Pages
+	 * @param string|list<string>|null $templates
+	 * @return $this|static
 	 */
-	public function template($templates)
+	public function template(string|array|null $templates): static
 	{
 		if (empty($templates) === true) {
 			return $this;
@@ -480,9 +530,17 @@ class Pages extends Collection
 		}
 
 		return $this->filter(
-			fn ($page) =>
-				in_array($page->intendedTemplate()->name(), $templates)
+			fn ($page) => in_array($page->intendedTemplate()->name(), $templates, true)
 		);
+	}
+
+	/**
+	 * Returns all unlisted pages in the collection
+	 * @return static<TValue>
+	 */
+	public function unlisted(): static
+	{
+		return $this->filter('isUnlisted', '==', true);
 	}
 
 	/**

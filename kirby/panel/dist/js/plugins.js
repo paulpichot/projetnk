@@ -7,6 +7,7 @@ window.panel.plugins = {
 	textareaButtons: {},
 	thirdParty: {},
 	use: [],
+	viewButtons: {},
 	views: {},
 	writerMarks: {},
 	writerNodes: {}
@@ -40,12 +41,9 @@ window.panel.plugin = function (plugin, extensions) {
 		window.panel.plugins.icons[name] = options;
 	});
 
-	// Sections
-	resolve(extensions, "sections", (name, options) => {
-		window.panel.plugins.components[`k-${name}-section`] = {
-			...options,
-			mixins: ["section", ...(options.mixins ?? [])]
-		};
+	// View Buttons
+	resolve(extensions, "viewButtons", (name, options) => {
+		window.panel.plugins.components[`k-${name}-view-button`] = options;
 	});
 
 	// `Vue.use`
@@ -56,11 +54,6 @@ window.panel.plugin = function (plugin, extensions) {
 	// Vue `created` callback
 	if (extensions["created"]) {
 		window.panel.plugins.created.push(extensions["created"]);
-	}
-
-	// Login
-	if (extensions.login) {
-		window.panel.plugins.login = extensions.login;
 	}
 
 	// Textarea custom toolbar buttons
